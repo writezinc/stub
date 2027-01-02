@@ -1,0 +1,709 @@
+# What every part of Stub draws with: colors, motion, and the places that can
+# be pressed. A frame says where they are, and events go by the last frame.
+use 'rve' only [stage_ticks, stage_w, stage_h, stage_x, stage_y, stage_cursor, stage_scale, paint_fill, paint_round, paint_ring, paint_shadow, paint_line, paint_icon, paint_icon_turned, paint_text, paint_text_fit, paint_dot, paint_layer, paint_layer_end, paint_prose, paint_clip, paint_unclip, text_measure, text_line, text_numbers, prose_new, prose_free, prose_text, prose_h, prose_w, prose_rows, prose_wide, cursor_arrow, cursor_hand]
+use './text.zn' as text
+
+# ---- Colors ---------------------------------------------------------------
+
+pub bool dark = true
+pub int bg = 0
+pub int s1 = 0
+pub int s2 = 0
+pub int s3 = 0
+pub int tx = 0
+pub int mu = 0
+pub int bad = 0
+pub int ac = 0
+pub int on_ac = 0
+pub int wood = 15780496
+pub int ring = 10790830
+pub int rubber = 16030366
+pub int focus_blue = 3904759
+pub int pencil = 0
+
+pub fn color_of_pencil [int k] int [
+    = match k [
+        is 0 [ 16763187 ]
+        is 1 [ 16751024 ]
+        is 2 [ 3364351 ]
+        is 3 [ 14232373 ]
+        is 4 [ 8380597 ]
+        else [ tx ]
+    ]
+]
+pub fn dress [bool night, int k] int [
+    dark = night
+    if [night] [
+        bg = 921102
+        s1 = 1579032
+        s2 = 2302755
+        s3 = 3026478
+        tx = 15592941
+        mu = 10197915
+        bad = 16744576
+    ] else [
+        bg = 16777215
+        s1 = 16185078
+        s2 = 15592941
+        s3 = 14869218
+        tx = 1513239
+        mu = 6776679
+        bad = 12986408
+    ]
+    pencil = k
+    ac = color_of_pencil k
+    on_ac = 1513239
+    if [k eq 2 or k eq 3] [ on_ac = 16777215 ]
+    if [k eq 5] [ on_ac = bg ]
+    = 0
+]
+# `part` of a over b, from 0 to 1.
+pub fn mix [int a, int b, float part] int [
+    if [part le 0.0] [ = b ]
+    if [part ge 1.0] [ = a ]
+    int red = [[[b shr 16] band 255] add [[[[a shr 16] band 255] sub [[b shr 16] band 255]] mul part] add 0.5] as int
+    int green = [[[b shr 8] band 255] add [[[[a shr 8] band 255] sub [[b shr 8] band 255]] mul part] add 0.5] as int
+    int blue = [[b band 255] add [[[a band 255] sub [b band 255]] mul part] add 0.5] as int
+    = [red shl 16] bor [green shl 8] bor blue
+]
+pub fn light [float part] int [
+    if [part le 0.0] [ = 0 ]
+    if [part ge 1.0] [ = 255 ]
+    = [part mul 255.0 add 0.5] as int
+]
+
+# ---- Time -----------------------------------------------------------------
+
+pub int now = 0
+pub bool still = false
+# Something moves, so the next frame comes at once; otherwise the next one is
+# due after so many milliseconds, or never.
+pub bool moving = false
+pub int due = 0
+pub bool dirty = true
+pub fn later [int ms] int [
+    if [ms lt 1] [ ms = 1 ]
+    if [due eq 0 or ms lt due] [ due = ms ]
+    = 0
+]
+
+pub fn low [float a, float b] float [
+    if [a lt b] [ = a ]
+    = b
+]
+pub fn high [float a, float b] float [
+    if [a gt b] [ = a ]
+    = b
+]
+pub fn between [float v, float a, float b] float [ = high a, [low v, b] ]
+pub fn whole [float v] float [
+    int k = v as int
+    if [v lt 0.0 and k ne v] [ k = k sub 1 ]
+    = k add 0.0
+]
+pub fn abs [float v] float [
+    if [v lt 0.0] [ = 0.0 sub v ]
+    = v
+]
+
+# The curves of the design, by number.
+pub int linear = 0
+pub int ease = 1
+pub int soft_out = 2
+pub int spring = 3
+pub int snap = 4
+pub int in_out = 5
+fn along [float a, float b, float s] float [
+    float r = 1.0 sub s
+    = [3.0 mul r mul r mul s mul a] add [3.0 mul r mul s mul s mul b] add [s mul s mul s]
+]
+fn curve [float x1, float y1, float x2, float y2, float x] float [
+    float a = 0.0
+    float b = 1.0
+    int i = 0
+    float s = x
+    while [i lt 22] [
+        if [[along x1, x2, s] lt x] [ a = s ] else [ b = s ]
+        s = [a add b] mul 0.5
+        i = i add 1
+    ]
+    = along y1, y2, s
+]
+pub fn bend [int kind, float x] float [
+    if [x le 0.0] [ = 0.0 ]
+    if [x ge 1.0] [ = 1.0 ]
+    = match kind [
+        is 1 [ curve 0.25, 0.1, 0.25, 1.0, x ]
+        is 2 [ curve 0.2, 0.8, 0.2, 1.0, x ]
+        is 3 [ curve 0.3, 1.35, 0.5, 1.0, x ]
+        is 4 [ curve 0.3, 1.6, 0.5, 1.0, x ]
+        is 5 [ curve 0.42, 0.0, 0.58, 1.0, x ]
+        else [ x ]
+    ]
+]
+
+# Values that go somewhere, each with a number of its own. One that is not asked
+# for in a frame is forgotten, and later begins at its goal.
+struct Tween [
+    int id
+    float from
+    float to
+    int start
+    int ms
+    int kind
+    int seen
+]
+ptr Tween tweens = null
+int tween_count = 0
+int tween_room = 0
+int frame = 1
+fn tween_of [int id] int [
+    int i = 0
+    while [i lt tween_count] [
+        if [tweens[i].id eq id] [ = i ]
+        i = i add 1
+    ]
+    = 0 sub 1
+]
+fn tween_new [int id] int [
+    if [tween_count eq tween_room] [
+        int room = tween_room mul 2 add 64
+        ptr Tween more = sys.alloc room
+        int i = 0
+        while [i lt tween_count] [
+            more[i] = tweens[i]
+            i = i add 1
+        ]
+        if [tweens] [ sys.free tweens ]
+        tweens = more
+        tween_room = room
+    ]
+    tweens[tween_count] = Tween [id, 0.0, 0.0, 0, 0, 0, frame]
+    tween_count = tween_count add 1
+    = tween_count sub 1
+]
+fn tween_value [int i] float [
+    if [tweens[i].ms le 0] [ = tweens[i].to ]
+    float x = [[now sub tweens[i].start] add 0.0] div tweens[i].ms
+    if [x ge 1.0] [ = tweens[i].to ]
+    moving = true
+    = tweens[i].from add [[tweens[i].to sub tweens[i].from] mul [bend tweens[i].kind, x]]
+]
+pub fn go [int id, float to, int ms, int kind] float [
+    int i = tween_of id
+    if [i lt 0] [
+        i = tween_new id
+        tweens[i].to = to
+        = to
+    ]
+    tweens[i].seen = frame
+    if [still] [
+        tweens[i].to = to
+        tweens[i].ms = 0
+        = to
+    ]
+    if [tweens[i].to ne to] [
+        float at = tween_value i
+        tweens[i].from = at
+        tweens[i].to = to
+        tweens[i].start = now
+        tweens[i].ms = ms
+        tweens[i].kind = kind
+    ]
+    = tween_value i
+]
+# Puts a value somewhere without a way there.
+pub fn set [int id, float to] int [
+    int i = tween_of id
+    if [i lt 0] [ i = tween_new id ]
+    tweens[i].seen = frame
+    tweens[i].to = to
+    tweens[i].ms = 0
+    = 0
+]
+pub fn over [int id, bool on] float [
+    float to = 0.0
+    if [on] [ to = 1.0 ]
+    = go id, to, 160, ease
+]
+# How far something is that began at `start`, from 0 to 1.
+pub fn part [int start, int wait, int ms] float [
+    if [still or start eq 0] [ = 1.0 ]
+    int gone = now sub start sub wait
+    if [gone ge ms] [ = 1.0 ]
+    moving = true
+    if [gone le 0] [ = 0.0 ]
+    = [gone add 0.0] div ms
+]
+
+# ---- Places ---------------------------------------------------------------
+
+pub struct Zone [
+    pub int what
+    pub int arg
+    pub float x
+    pub float y
+    pub float w
+    pub float h
+    pub float radius
+    int level
+    int cursor
+    # Reached with Tab, and the ring goes this far around it.
+    bool stop
+    float gap
+]
+ptr Zone made = null
+int made_count = 0
+int zone_room = 1024
+ptr Zone live = null
+int live_count = 0
+# The ones below this level are covered by a window.
+pub int level = 0
+pub int floor = 0
+
+pub int hot_what = 0
+pub int hot_arg = 0
+int hot_cursor = 0
+pub int down_what = 0
+pub int down_arg = 0
+pub int focus_what = 0
+pub int focus_arg = 0
+pub bool focus_seen = false
+pub float mx = -1000.0
+pub float my = -1000.0
+pub bool inside = false
+
+# True while something is only measured: nothing is painted and nothing can be
+# pressed then.
+pub bool dry = false
+pub fn measure [bool on] int [
+    if [on] [
+        paint_clip 0.0, 0.0, 0.0, 0.0
+        dry = true
+        = 0
+    ]
+    dry = false
+    = unclip []
+]
+float cut_x = 0.0
+float cut_y = 0.0
+float cut_r = 100000.0
+float cut_b = 100000.0
+# A place is only there inside of the clip.
+pub fn clip [float x, float y, float w, float h] int [
+    if [dry] [ = 0 ]
+    cut_x = x
+    cut_y = y
+    cut_r = x add w
+    cut_b = y add h
+    = paint_clip x, y, w, h
+]
+pub fn unclip [] int [
+    if [dry] [ = 0 ]
+    cut_x = 0.0
+    cut_y = 0.0
+    cut_r = 100000.0
+    cut_b = 100000.0
+    = paint_unclip []
+]
+fn place [int what, int arg, float x, float y, float w, float h, float radius, int cursor, bool stop, float gap] int [
+    if [made_count eq zone_room or dry] [ = 0 ]
+    float r = low [x add w], cut_r
+    float b = low [y add h], cut_b
+    x = high x, cut_x
+    y = high y, cut_y
+    if [r le x or b le y] [
+        if [not stop] [ = 0 ]
+        # Out of sight, but Tab still finds it.
+        r = x
+        b = y
+    ]
+    made[made_count] = Zone [what, arg, x, y, [r sub x], [b sub y], radius, level, cursor, stop, gap]
+    made_count = made_count add 1
+    = 1
+]
+pub fn zone [int what, int arg, float x, float y, float w, float h, float radius] int [ = place what, arg, x, y, w, h, radius, cursor_hand, true, 2.0 ]
+pub fn zone_in [int what, int arg, float x, float y, float w, float h, float radius] int [ = place what, arg, x, y, w, h, radius, cursor_hand, true, [0.0 sub 2.0] ]
+pub fn zone_plain [int what, int arg, float x, float y, float w, float h, int cursor] int [ = place what, arg, x, y, w, h, 0.0, cursor, false, 0.0 ]
+pub fn zone_field [int what, int arg, float x, float y, float w, float h, float radius, int cursor] int [ = place what, arg, x, y, w, h, radius, cursor, true, 2.0 ]
+
+pub fn hot [int what, int arg] bool [ = hot_what eq what and hot_arg eq arg and [down_what eq 0 or [down_what eq what and down_arg eq arg]] ]
+pub fn held [int what, int arg] bool [ = down_what eq what and down_arg eq arg and hot_what eq what and hot_arg eq arg ]
+pub fn focused [int what, int arg] bool [ = focus_what eq what and focus_arg eq arg ]
+
+# Finds what is under the mouse. True when that changed.
+pub fn look [] bool [
+    int what = 0
+    int arg = 0
+    int cursor = cursor_arrow
+    int i = live_count sub 1
+    while [inside and i ge 0] [
+        if [live[i].level ge floor and mx ge live[i].x and my ge live[i].y and mx lt [live[i].x add live[i].w] and my lt [live[i].y add live[i].h]] [
+            what = live[i].what
+            arg = live[i].arg
+            cursor = live[i].cursor
+            break
+        ]
+        i = i sub 1
+    ]
+    bool other = what ne hot_what or arg ne hot_arg
+    hot_what = what
+    hot_arg = arg
+    hot_cursor = cursor
+    if [down_what eq 0] [ stage_cursor cursor ]
+    = other
+]
+pub fn point [float x, float y, bool in] bool [
+    mx = x
+    my = y
+    inside = in
+    = look []
+]
+# The place of something in the last frame.
+pub Zone found = Zone [0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0, 0, false, 0.0]
+pub fn where [int what, int arg] bool [
+    int i = live_count sub 1
+    while [i ge 0] [
+        if [live[i].what eq what and live[i].arg eq arg] [
+            found = live[i]
+            = true
+        ]
+        i = i sub 1
+    ]
+    = false
+]
+pub fn focus [int what, int arg, bool seen] int [
+    focus_what = what
+    focus_arg = arg
+    focus_seen = seen
+    dirty = true
+    = 0
+]
+# The next place that Tab reaches.
+pub fn walk [int way] bool [
+    int at = 0 sub 1
+    int i = 0
+    int first = 0 sub 1
+    int last = 0 sub 1
+    int next = 0 sub 1
+    int before = 0 sub 1
+    while [i lt live_count] [
+        if [live[i].stop and live[i].level ge floor] [
+            if [first lt 0] [ first = i ]
+            if [at ge 0 and next lt 0] [ next = i ]
+            if [live[i].what eq focus_what and live[i].arg eq focus_arg] [
+                at = i
+                before = last
+            ]
+            last = i
+        ]
+        i = i add 1
+    ]
+    if [first lt 0] [ = false ]
+    int to = first
+    if [way gt 0 and next ge 0] [ to = next ]
+    if [way lt 0] [
+        to = last
+        if [before ge 0] [ to = before ]
+    ]
+    focus live[to].what, live[to].arg, true
+    = true
+]
+fn draw_focus [] int [
+    if [not focus_seen or focus_what eq 0] [ = 0 ]
+    int i = made_count sub 1
+    while [i ge 0] [
+        if [made[i].what eq focus_what and made[i].arg eq focus_arg and made[i].stop] [
+            if [made[i].w le 0.0] [ = 0 ]
+            float g = made[i].gap
+            if [g gt 0.0] [ g = g add 2.0 ]
+            float r = high 2.0, [made[i].radius add g]
+            = paint_ring [made[i].x sub g], [made[i].y sub g], [made[i].w add g add g], [made[i].h add g add g], r, 2.0, focus_blue, 255
+        ]
+        i = i sub 1
+    ]
+    = 0
+]
+
+pub fn start_frame [] int [
+    if [not made] [
+        made = sys.alloc zone_room
+        live = sys.alloc zone_room
+    ]
+    now = stage_ticks []
+    if [now eq 0] [ now = 1 ]
+    frame = frame add 1
+    moving = false
+    due = 0
+    dirty = false
+    made_count = 0
+    level = 0
+    = 0
+]
+pub fn end_frame [] int [
+    draw_focus []
+    ptr Zone was = live
+    live = made
+    made = was
+    live_count = made_count
+    int i = 0
+    int k = 0
+    while [i lt tween_count] [
+        if [tweens[i].seen eq frame] [
+            tweens[k] = tweens[i]
+            k = k add 1
+        ]
+        i = i add 1
+    ]
+    tween_count = k
+    sweep_blocks []
+    if [look []] [ dirty = true ]
+    = 0
+]
+
+# ---- Drawing --------------------------------------------------------------
+
+# One line of text with its middle at this height.
+pub fn words [float x, float middle, str s, float size, int weight, int color, int alpha] float [
+    = paint_text x, [middle sub [[text_line size] div 2.0]], s, size, weight, color, alpha
+]
+pub fn words_fit [float x, float middle, str s, float size, int weight, int color, int alpha, float width] float [
+    = paint_text_fit x, [middle sub [[text_line size] div 2.0]], s, size, weight, color, alpha, width
+]
+pub fn words_mid [float x, float middle, str s, float size, int weight, int color, int alpha] int [
+    words [x sub [[text_measure s, size, weight] div 2.0]], middle, s, size, weight, color, alpha
+    = 0
+]
+pub fn words_end [float right, float middle, str s, float size, int weight, int color, int alpha] int [
+    words [right sub [text_measure s, size, weight]], middle, s, size, weight, color, alpha
+    = 0
+]
+pub fn icon [str drawing, float cx, float cy, float size, int color, int alpha] int [
+    = paint_icon drawing, [cx sub [size div 2.0]], [cy sub [size div 2.0]], size, color, alpha
+]
+
+# Text that wraps, or with a spacing of its own. It is kept while it is shown.
+struct Block [
+    str words
+    str family
+    float size
+    int weight
+    float spacing
+    float line
+    float width
+    float scale
+    bool even
+    int prose
+    int seen
+]
+ptr Block blocks = null
+int block_count = 0
+int block_room = 96
+fn block_of [str s, str family, float size, int weight, float spacing, float line, float width, bool even] int [
+    if [not blocks] [ blocks = sys.alloc block_room ]
+    float scale = stage_scale []
+    int i = 0
+    while [i lt block_count] [
+        if [blocks[i].size eq size and blocks[i].weight eq weight and blocks[i].width eq width and blocks[i].scale eq scale and blocks[i].line eq line and blocks[i].even eq even] [
+            if [[str.eq blocks[i].words, s] and [[not family and not blocks[i].family] or [family and blocks[i].family and [str.eq family, blocks[i].family]]]] [
+                blocks[i].seen = frame
+                = i
+            ]
+        ]
+        i = i add 1
+    ]
+    if [block_count eq block_room] [ = 0 sub 1 ]
+    int p = prose_new []
+    prose_text p, s, family, size, weight, spacing, line, width
+    if [even and width gt 0.0] [ balance p, width ]
+    str face = null
+    if [family] [ face = text.own family ]
+    blocks[block_count] = Block [[text.own s], face, size, weight, spacing, line, width, scale, even, p, frame]
+    block_count = block_count add 1
+    = block_count sub 1
+]
+# As narrow as it can be without another row, so that the rows are alike.
+pub fn balance [int p, float width] int [
+    int rows = prose_rows p
+    if [rows lt 2 or rows gt 6] [ = 0 ]
+    float a = width div [rows add 1.0]
+    float b = width
+    while [b sub a gt 1.0] [
+        float m = [a add b] div 2.0
+        prose_wide p, m
+        if [[prose_rows p] gt rows] [ a = m ] else [ b = m ]
+    ]
+    = prose_wide p, b
+]
+fn sweep_blocks [] int [
+    int i = 0
+    int k = 0
+    while [i lt block_count] [
+        if [blocks[i].seen ge frame sub 2] [
+            blocks[k] = blocks[i]
+            k = k add 1
+        ] else [
+            prose_free blocks[i].prose
+            sys.free blocks[i].words
+            if [blocks[i].family] [ sys.free blocks[i].family ]
+        ]
+        i = i add 1
+    ]
+    block_count = k
+    = 0
+]
+pub fn block_h [str s, float size, int weight, float line, float width] float [
+    int i = block_of s, null, size, weight, 0.0, line, width, false
+    if [i lt 0] [ = 0.0 ]
+    = prose_h blocks[i].prose
+]
+pub fn block [float x, float y, str s, float size, int weight, float line, float width, int color, int alpha] float [
+    int i = block_of s, null, size, weight, 0.0, line, width, false
+    if [i lt 0] [ = 0.0 ]
+    paint_prose blocks[i].prose, x, y, color, alpha
+    = prose_h blocks[i].prose
+]
+pub fn block_even [float x, float y, str s, float size, int weight, float line, float width, int color, int alpha] float [
+    int i = block_of s, null, size, weight, 0.0, line, width, true
+    if [i lt 0] [ = 0.0 ]
+    paint_prose blocks[i].prose, x, y, color, alpha
+    = prose_h blocks[i].prose
+]
+pub fn block_even_h [str s, float size, int weight, float line, float width] float [
+    int i = block_of s, null, size, weight, 0.0, line, width, true
+    if [i lt 0] [ = 0.0 ]
+    = prose_h blocks[i].prose
+]
+# Balanced, and every row in the middle.
+pub fn block_mid [float cx, float y, str s, float size, int weight, float line, float width, int color, int alpha] float [
+    int i = block_of s, null, size, weight, 0.0, line, width, true
+    if [i lt 0] [ = 0.0 ]
+    int p = blocks[i].prose
+    paint_prose p, [cx sub [[prose_w p] div 2.0]], y, color, alpha
+    = prose_h p
+]
+# One row with space between its letters, or in another family.
+pub fn line [float x, float middle, str s, str family, float size, int weight, float spacing, int color, int alpha] float [
+    float high_ = size mul 1.5
+    int i = block_of s, family, size, weight, spacing, high_, 0.0, false
+    if [i lt 0] [ = 0.0 ]
+    paint_prose blocks[i].prose, x, [middle sub [high_ div 2.0]], color, alpha
+    = prose_w blocks[i].prose
+]
+pub fn line_mid [float cx, float middle, str s, str family, float size, int weight, int color, int alpha] int [
+    float high_ = size mul 1.5
+    int i = block_of s, family, size, weight, 0.0, high_, 0.0, false
+    if [i lt 0] [ = 0 ]
+    = paint_prose blocks[i].prose, [cx sub [[prose_w blocks[i].prose] div 2.0]], [middle sub [high_ div 2.0]], color, alpha
+]
+
+# A square button of 40 with an icon, as in the bar and over selected words.
+pub fn square [int what, int arg, float x, float y, str drawing, float size, bool open] float [
+    float a = go [what mul 4096 add arg], 0.0, 160, ease
+    bool lit = open or [hot what, arg] or [focused what, arg]
+    a = over [what mul 4096 add arg], [open or [hot what, arg]]
+    if [a gt 0.0] [ paint_round x, y, 40.0, 40.0, 10.0, s2, [light a] ]
+    if [size gt 0.0] [ icon drawing, [x add 20.0], [y add 20.0], size, [mix tx, mu, a], 255 ]
+    zone what, arg, x, y, 40.0, 40.0, 10.0
+    = a
+]
+# A button with a word. Kinds: 0 is the main one, 1 a soft one, 2 a soft one
+# that asks once more, 3 one on a message, 4 a soft one over the page.
+pub fn button_w [str s, float size, float pad] float [ = [text_measure s, size, 600] add pad add pad ]
+pub fn button [int what, int arg, float x, float y, float w, float h, str s, float size, int kind] int [
+    int ground = tx
+    int ink = bg
+    if [kind ge 1] [
+        ground = mix s3, s2, [over [what mul 4096 add arg], [[hot what, arg] or kind eq 2 or kind eq 4]]
+        ink = tx
+    ]
+    if [kind eq 2] [ ink = bad ]
+    if [kind eq 3] [
+        ground = ac
+        ink = on_ac
+        if [pencil eq 5] [
+            ground = mix bg, tx, 0.18
+            ink = bg
+        ]
+    ]
+    float down = 1.0
+    if [held what, arg] [ down = 0.97 ]
+    float grown = go [what mul 4096 add arg add 2048], down, 160, ease
+    zone what, arg, x, y, w, h, 10.0
+    bool own_layer = false
+    if [grown lt 0.9995 and not dry] [ own_layer = paint_layer x, y, w, h ]
+    paint_round x, y, w, h, 10.0, ground, 255
+    words_mid [x add [w div 2.0]], [y add [h div 2.0]], s, size, 600, ink, 255
+    if [own_layer] [ paint_layer_end grown, [x add [w div 2.0]], [y add [h div 2.0]], 0.0, 0.0, 255 ]
+    = 0
+]
+
+# A menu or a box that lies over the page. While it opens it is painted as one,
+# and `drop` closes that again.
+bool lifted = false
+float lift_grown = 1.0
+float lift_x = 0.0
+float lift_y = 0.0
+float lift_move = 0.0
+int lift_alpha = 255
+pub fn sheet [int start, float x, float y, float w, float h, float from, bool top] int [
+    float p = part start, 0, 300
+    lifted = false
+    if [p lt 1.0] [
+        float k = bend spring, p
+        lift_grown = 0.96 add [0.04 mul k]
+        lift_x = x add [w div 2.0]
+        lift_y = y
+        if [not top] [ lift_y = y add h ]
+        lift_move = from mul [1.0 sub k]
+        lift_alpha = light k
+        lifted = paint_layer [x sub 44.0], [y sub 32.0], [w add 88.0], [h add 92.0]
+    ]
+    int shade = 89
+    if [not dark] [ shade = 36 ]
+    paint_shadow x, [y add 16.0], w, h, 14.0, 40.0, 0, shade
+    = paint_round x, y, w, h, 14.0, s1, 255
+]
+pub fn drop [] int [
+    if [not lifted] [ = 0 ]
+    lifted = false
+    = paint_layer_end lift_grown, lift_x, lift_y, 0.0, lift_move, lift_alpha
+]
+
+# ---- Hints ----------------------------------------------------------------
+
+# What a button is called, shown when the mouse rests on it.
+str tip_words = null
+int tip_what = 0
+int tip_arg = 0
+int tip_since = 0
+bool tip_seen = false
+pub fn tip [int what, int arg, str s] int [
+    if [not hot what, arg or down_what ne 0] [ = 0 ]
+    if [tip_what ne what or tip_arg ne arg] [
+        tip_what = what
+        tip_arg = arg
+        tip_since = now
+    ]
+    tip_seen = true
+    tip_words = s
+    = 0
+]
+pub fn paint_tip [] int [
+    if [not tip_seen] [
+        tip_what = 0
+        = 0
+    ]
+    tip_seen = false
+    int gone = now sub tip_since
+    if [gone lt 600] [ = later [600 sub gone] ]
+    if [not where tip_what, tip_arg] [ = 0 ]
+    float w = [text_measure tip_words, 13.0, 500] add 20.0
+    float x = between [found.x add [found.w div 2.0] sub [w div 2.0]], 8.0, [[stage_w []] sub w sub 8.0]
+    float y = found.y add found.h add 6.0
+    if [y add 40.0 gt stage_h []] [ y = found.y sub 38.0 ]
+    int alpha = light [part tip_since, 600, 120]
+    paint_shadow x, [y add 4.0], w, 32.0, 9.0, 16.0, 0, [[alpha mul 60] div 255]
+    paint_round x, y, w, 32.0, 9.0, s3, alpha
+    = words_mid [x add [w div 2.0]], [y add 16.0], tip_words, 13.0, 500, tx, alpha
+]

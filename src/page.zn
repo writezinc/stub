@@ -1,0 +1,972 @@
+# The page: where every paragraph lies, how it looks, and what is under a point.
+use 'rve' only [stage_w, stage_h, stage_scale, paint_fill, paint_round, paint_ring, paint_line, paint_poly, paint_dot, paint_icon_turned, paint_prose, paint_shape, prose_new, prose_text, prose_wide, prose_weigh, prose_lean, prose_h, prose_w, prose_rows, prose_row, prose_row_y, prose_row_h, prose_row_base, prose_row_start, prose_row_end, prose_caret, prose_at, prose_parts, prose_part_from, prose_part_to, prose_step, prose_edge, text_measure, cursor_text, cursor_hand, cursor_arrow]
+use './text.zn' as text
+use './kit.zn' as kit
+use './doc.zn' as doc
+use './notes.zn' as notes
+use './words.zn' as say
+use './ids.zn' as ids
+
+pub float em = 17.0
+# The column of text, and how far the page is scrolled.
+pub float left = 0.0
+pub float wide = 680.0
+pub float top = 0.0
+pub float height = 0.0
+# Room above the text, more when there is trouble with the file.
+pub float above = 104.0
+pub float below = 180.0
+# The message above the text takes this much.
+pub float extra = 0.0
+# As wide as paper, while the page is printed.
+pub float paper_wide = 0.0
+pub bool past = false
+pub bool writing = false
+# The paragraph that is written in, and the table whose buttons are shown.
+pub int here = 0
+pub bool caret_on = true
+pub bool active = true
+pub int grid_at = -1
+
+pub struct Range [
+    pub int i
+    pub int from
+    pub int to
+]
+pub ptr Range found = null
+pub int found_count = 0
+pub int found_now = -1
+int found_room = 0
+pub ptr Range wrong = null
+pub int wrong_count = 0
+int wrong_room = 0
+# Letters that an input method still changes.
+pub int half_i = -1
+pub int half_from = 0
+pub int half_to = 0
+
+pub fn forget_found [] int [
+    found_count = 0
+    found_now = 0 sub 1
+    kit.dirty = true
+    = 0
+]
+fn grown [ptr Range from, int n, int more] ptr Range [
+    ptr Range next = sys.alloc more
+    int i = 0
+    while [i lt n] [
+        next[i] = from[i]
+        i = i add 1
+    ]
+    if [from] [ sys.free from ]
+    = next
+]
+pub fn add_found [int i, int from, int to] int [
+    if [found_count eq found_room] [
+        found_room = found_room mul 2 add 32
+        found = grown found, found_count, found_room
+    ]
+    found[found_count] = Range [i, from, to]
+    found_count = found_count add 1
+    = 0
+]
+pub fn add_wrong [int i, int from, int to] int [
+    if [wrong_count eq wrong_room] [
+        wrong_room = wrong_room mul 2 add 32
+        wrong = grown wrong, wrong_count, wrong_room
+    ]
+    wrong[wrong_count] = Range [i, from, to]
+    wrong_count = wrong_count add 1
+    = 0
+]
+
+# ---- Looks of the kinds ---------------------------------------------------
+
+str mono = 'JetBrains Mono, monospace'
+str serif = 'Iowan Old Style, Palatino Linotype, Charter, Georgia, Noto Serif, serif'
+pub fn face [int letters] str [
+    if [letters eq 1] [ = serif ]
+    if [letters eq 2] [ = mono ]
+    = null
+]
+pub fn size_of [int kind] float [
+    = match kind [
+        is 1 [ em mul 1.8 ]
+        is 2 [ em mul 1.18 ]
+        is 8 [ em mul 0.86 ]
+        is 10 [ em mul 0.94 ]
+        else [ em ]
+    ]
+]
+fn line_of [int kind] float [
+    float s = size_of kind
+    = match kind [
+        is 1 [ s mul 1.2 ]
+        is 2 [ s mul 1.35 ]
+        is 8 [ s mul 1.65 ]
+        is 10 [ s mul 1.5 ]
+        else [ s mul 1.7 ]
+    ]
+]
+fn weight_of [int i] int [
+    int kind = doc.list[i].kind
+    if [kind eq doc.h1] [ = 700 ]
+    if [kind eq doc.h2 or kind eq doc.h3] [ = 650 ]
+    if [kind eq doc.cell] [
+        int s = doc.table_start i
+        if [i sub s lt [doc.columns i]] [ = 650 ]
+    ]
+    = 400
+]
+fn spacing_of [int kind] float [
+    if [kind eq doc.h1] [ = [size_of kind] mul [0.0 sub 0.028] ]
+    if [kind eq doc.h2] [ = [size_of kind] mul [0.0 sub 0.012] ]
+    = 0.0
+]
+fn space_above [int i] float [
+    if [i eq 0] [
+        if [doc.list[0].kind eq doc.hr] [ = em mul 2.2 ]
+        = 0.0
+    ]
+    int kind = doc.list[i].kind
+    int was = doc.list[i sub 1].kind
+    float s = size_of kind
+    if [doc.is_list kind and doc.is_list was and [kind eq was or doc.list[i].deep add doc.list[i sub 1].deep gt 0]] [ = em mul 0.3 ]
+    float m = s mul 0.75
+    if [kind eq doc.h1 or kind eq doc.h2] [ m = s mul 1.9 ]
+    if [kind eq doc.h3] [ m = s mul 1.4 ]
+    if [doc.is_head was] [ m = s mul 0.5 ]
+    if [kind eq doc.hr or was eq doc.hr] [ m = kit.high m, [em mul 2.2] ]
+    if [was eq doc.cell and grid_at ge 0 and not past and paper_wide eq 0.0] [
+        if [[doc.table_start [i sub 1]] eq grid_at] [ m = kit.high m, 68.0 ]
+    ]
+    = m
+]
+
+# ---- Where everything lies ------------------------------------------------
+
+fn set_text [int i, float width] int [
+    if [doc.list[i].prose eq 0] [ doc.list[i].prose = prose_new [] ]
+    int k = doc.list[i].prose
+    int kind = doc.list[i].kind
+    str family = face notes.letters
+    if [kind eq doc.pre] [ family = mono ]
+    prose_text k, [doc.all_of i], family, [size_of kind], [weight_of i], [spacing_of kind], [line_of kind], width
+    ptr int d = doc.list[i].data
+    int n = doc.list[i].n
+    int from = 0
+    while [from lt n] [
+        int look = d[from] band [doc.bold bor doc.italic]
+        int to = from add 1
+        while [to lt n] [
+            if [[d[to] band [doc.bold bor doc.italic]] ne look] [ break ]
+            to = to add 1
+        ]
+        if [[look band doc.bold] ne 0] [ prose_weigh k, from, to, 650 ]
+        if [[look band doc.italic] ne 0] [ prose_lean k, from, to ]
+        from = to
+    ]
+    from = 0
+    while [from lt n] [
+        int to = from add 1
+        if [[d[from] band doc.code] ne 0] [
+            while [to lt n] [
+                if [[d[to] band doc.code] eq 0] [ break ]
+                to = to add 1
+            ]
+            prose_face k, from, to, mono, [[size_of kind] mul 0.88]
+        ]
+        from = to
+    ]
+    if [kind eq doc.h1] [ kit.balance k, width ]
+    doc.list[i].fresh = true
+    = 0
+]
+float scale = 0.0
+pub fn refresh [] int [
+    int i = 0
+    while [i lt doc.count] [
+        doc.list[i].fresh = false
+        i = i add 1
+    ]
+    em = 17.0
+    if [notes.size eq 0] [ em = 15.0 ]
+    if [notes.size eq 2] [ em = 20.0 ]
+    = 0
+]
+fn place [int i, float x, float y, float w, float tx, float ty, float tw, float bottom] float [
+    if [not doc.list[i].fresh or doc.list[i].w ne w or doc.list[i].tx ne tx] [ set_text i, tw ]
+    float h = prose_h doc.list[i].prose
+    doc.list[i].x = x
+    doc.list[i].y = y
+    doc.list[i].w = w
+    doc.list[i].tx = tx
+    doc.list[i].ty = ty
+    doc.list[i].th = h
+    doc.list[i].h = h add ty add bottom
+    = doc.list[i].h
+]
+pub fn lay_out [] int [
+    if [scale ne [stage_scale []]] [
+        scale = stage_scale []
+        refresh []
+    ]
+    float side = 24.0
+    above = 104.0
+    if [[stage_w []] le 640] [
+        side = 20.0
+        above = 84.0
+    ]
+    float room = [stage_w []] add 0.0
+    if [paper_wide gt 0.0] [ room = paper_wide add side add side ]
+    wide = [kit.low 728.0, room] sub side sub side
+    left = kit.whole [[room sub wide] div 2.0]
+    above = above add extra
+    float y = above
+    int i = 0
+    while [i lt doc.count] [
+        int kind = doc.list[i].kind
+        float s = size_of kind
+        y = y add [space_above i]
+        if [kind eq doc.cell] [
+            int c = doc.columns i
+            int end = doc.table_end i
+            float w = [wide sub [3.0 mul [c sub 1]]] div c
+            float px = s mul 0.75
+            float py = s mul 0.5
+            y = y add 3.0
+            while [i lt end] [
+                float tall = 0.0
+                int k = 0
+                while [k lt c and i add k lt end] [
+                    float h = place [i add k], [left add [k mul [w add 3.0]]], y, w, px, py, [w sub px sub px], py
+                    if [h gt tall] [ tall = h ]
+                    k = k add 1
+                ]
+                k = 0
+                while [k lt c and i add k lt end] [
+                    doc.list[i add k].h = tall
+                    k = k add 1
+                ]
+                y = y add tall add 3.0
+                i = i add c
+            ]
+            i = end
+            continue
+        ]
+        if [doc.list[i].gone] [ place i, [left sub 14.0], y, [wide add 28.0], 14.0, 10.0, wide, 10.0 ]
+        else [
+            float tx = 0.0
+            float ty = 0.0
+            if [kind eq doc.ul or kind eq doc.ol] [ tx = em mul 1.45 ]
+            if [kind eq doc.todo] [ tx = em mul 1.95 ]
+            if [kind eq doc.quote] [
+                tx = em
+                ty = em mul 0.7
+            ]
+            if [kind eq doc.pre] [
+                tx = s mul 1.1
+                ty = s mul 0.9
+            ]
+            float right = 0.0
+            if [ty gt 0.0] [ right = tx ]
+            float in = em mul 1.6 mul doc.list[i].deep
+            place i, [left add in], y, [wide sub in], tx, ty, [wide sub in sub tx sub right], ty
+            if [kind eq doc.hr] [ doc.list[i].h = 5.0 ]
+        ]
+        y = y add doc.list[i].h
+        i = i add 1
+    ]
+    float end = y
+    if [doc.count gt 0] [ if [doc.list[doc.count sub 1].kind eq doc.hr] [ end = end add [em mul 2.2] ] ]
+    height = end add below
+    if [height lt [stage_h []]] [ height = [stage_h []] add 0.0 ]
+    clamp []
+    = 0
+]
+
+fn most [] float [ = height sub [stage_h []] ]
+fn clamp [] int [
+    if [top gt [most []]] [ top = most [] ]
+    if [top lt 0.0] [ top = 0.0 ]
+    = 0
+]
+
+# ---- Scrolling ------------------------------------------------------------
+
+float glide_from = 0.0
+float glide_to = 0.0
+int glide_at = 0
+int glide_ms = 0
+pub fn scroll_to [float y, int ms] int [
+    y = kit.between y, 0.0, [kit.high 0.0, [most []]]
+    if [kit.still] [ ms = 0 ]
+    kit.dirty = true
+    if [ms eq 0] [
+        glide_ms = 0
+        top = y
+        = 0
+    ]
+    glide_from = top
+    glide_to = y
+    glide_at = kit.now
+    glide_ms = ms
+    = 0
+]
+pub fn scroll_by [float y, int ms] int [
+    float from = top
+    if [glide_ms gt 0] [ from = glide_to ]
+    = scroll_to [from add y], ms
+]
+pub fn glide [] int [
+    if [glide_ms eq 0] [ = 0 ]
+    float k = kit.part glide_at, 0, glide_ms
+    top = glide_from add [[glide_to sub glide_from] mul [kit.bend kit.soft_out, k]]
+    if [k ge 1.0] [ glide_ms = 0 ]
+    = clamp []
+]
+# Scrolls no more than needed so that this is seen.
+pub fn reveal [float y, float h, int ms] int [
+    float from = y sub 84.0
+    float to = y add h add 120.0 sub [stage_h []]
+    float at = top
+    if [glide_ms gt 0] [ at = glide_to ]
+    if [at gt from] [ = scroll_to from, ms ]
+    if [at lt to] [ = scroll_to to, ms ]
+    = 0
+]
+pub fn reveal_caret [] int [
+    if [doc.count eq 0] [ = 0 ]
+    lay_out []
+    caret_place doc.cp, doc.cb
+    = reveal caret_y, caret_h, 0
+]
+# To a paragraph: 0 puts it in the middle, 1 at the top.
+pub fn go_to [int i, int where] int [
+    lay_out []
+    if [i lt 0 or i ge doc.count] [ = 0 ]
+    float y = doc.list[i].y sub 84.0
+    if [where eq 0] [ y = doc.list[i].y add [doc.list[i].h div 2.0] sub [[stage_h []] div 2.0] ]
+    = scroll_to y, 420
+]
+
+# ---- Points and carets ----------------------------------------------------
+
+pub float caret_x = 0.0
+pub float caret_y = 0.0
+pub float caret_h = 0.0
+# Where a caret stands, on the whole page and not on the screen.
+pub fn caret_place [int i, int b] int [
+    int k = doc.list[i].prose
+    if [k eq 0] [ = 0 ]
+    float s = size_of doc.list[i].kind
+    int r = prose_row k, b
+    caret_x = doc.list[i].x add doc.list[i].tx add [prose_caret k, b]
+    caret_y = doc.list[i].y add doc.list[i].ty add [prose_row_base k, r] sub [s mul 0.969]
+    caret_h = s mul 1.21
+    = 0
+]
+pub int hit_i = 0
+pub int hit_b = 0
+# Finds the paragraph and the byte nearest to a point on the screen.
+pub fn hit [float x, float y] int [
+    y = y add top
+    int best = 0
+    float far = 1000000.0
+    int i = 0
+    while [i lt doc.count] [
+        float d = 0.0
+        if [y lt doc.list[i].y] [ d = doc.list[i].y sub y ]
+        if [y gt doc.list[i].y add doc.list[i].h] [ d = y sub doc.list[i].y sub doc.list[i].h ]
+        if [doc.list[i].kind eq doc.cell] [
+            if [x lt doc.list[i].x] [ d = d add [[doc.list[i].x sub x] div 100.0] ]
+            if [x gt doc.list[i].x add doc.list[i].w] [ d = d add [[x sub doc.list[i].x sub doc.list[i].w] div 100.0] ]
+        ]
+        if [d lt far] [
+            far = d
+            best = i
+        ]
+        i = i add 1
+    ]
+    hit_i = best
+    hit_b = 0
+    if [doc.count eq 0] [ = 0 ]
+    if [doc.list[best].prose ne 0] [
+        hit_b = prose_at doc.list[best].prose, [x sub doc.list[best].x sub doc.list[best].tx], [y sub doc.list[best].y sub doc.list[best].ty]
+    ]
+    = best
+]
+# Is the point on the letters themselves, and not beside them?
+pub fn on_letters [int i, int b, float x, float y] bool [
+    int k = doc.list[i].prose
+    if [k eq 0] [ = false ]
+    y = y add top sub doc.list[i].y sub doc.list[i].ty
+    x = x sub doc.list[i].x sub doc.list[i].tx
+    if [y lt 0.0 or y gt doc.list[i].th] [ = false ]
+    int r = prose_row k, b
+    int from = prose_row_start k, r
+    int to = prose_row_end k, r
+    if [[prose_parts k, r, from, to] eq 0] [ = false ]
+    = x ge [prose_part_from 0] and x le [prose_part_to 0]
+]
+
+# The box around some bytes, on the screen.
+pub float box_x = 0.0
+pub float box_y = 0.0
+pub float box_w = 0.0
+pub float box_h = 0.0
+fn add_box [float x, float y, float w, float h] int [
+    if [box_w lt 0.0] [
+        box_x = x
+        box_y = y
+        box_w = w
+        box_h = h
+        = 0
+    ]
+    float r = kit.high [box_x add box_w], [x add w]
+    float b = kit.high [box_y add box_h], [y add h]
+    box_x = kit.low box_x, x
+    box_y = kit.low box_y, y
+    box_w = r sub box_x
+    box_h = b sub box_y
+    = 0
+]
+fn box_part [int i, int from, int to] int [
+    int k = doc.list[i].prose
+    if [k eq 0] [ = 0 ]
+    float s = size_of doc.list[i].kind
+    int r = prose_row k, from
+    int last = prose_row k, to
+    while [r le last] [
+        int n = prose_parts k, r, from, to
+        int j = 0
+        while [j lt n] [
+            add_box [doc.list[i].x add doc.list[i].tx add [prose_part_from j]], [doc.list[i].y add doc.list[i].ty add [prose_row_base k, r] sub [s mul 0.969] sub top], [[prose_part_to j] sub [prose_part_from j]], [s mul 1.21]
+            j = j add 1
+        ]
+        r = r add 1
+    ]
+    = 0
+]
+pub fn box_of [int i, int from, int to] bool [
+    box_w = 0.0 sub 1.0
+    box_part i, from, to
+    = box_w ge 0.0
+]
+pub fn box_selected [] bool [
+    box_w = 0.0 sub 1.0
+    doc.order []
+    int a = doc.from_p
+    int z = doc.to_p
+    while [a le z] [
+        if [doc.part a] [ box_part a, doc.part_from, doc.part_to ]
+        a = a add 1
+    ]
+    = box_w ge 0.0
+]
+
+# ---- Painting -------------------------------------------------------------
+
+fn fade_to [int i, float to] float [
+    if [doc.list[i].fade_to ne to] [
+        doc.list[i].fade_from = fade_now i
+        doc.list[i].fade_to = to
+        doc.list[i].fade_at = kit.now
+    ]
+    = fade_now i
+]
+fn fade_now [int i] float [
+    if [doc.list[i].fade_at eq 0] [ = doc.list[i].fade_to ]
+    float k = kit.part doc.list[i].fade_at, 0, 300
+    if [k ge 1.0] [
+        doc.list[i].fade_at = 0
+        = doc.list[i].fade_to
+    ]
+    = doc.list[i].fade_from add [[doc.list[i].fade_to sub doc.list[i].fade_from] mul [kit.bend kit.ease, k]]
+]
+
+fn fill_range [int i, float oy, int from, int to, int color, int alpha, float radius] int [
+    int k = doc.list[i].prose
+    int r = prose_row k, from
+    int last = prose_row k, to
+    float ox = doc.list[i].x add doc.list[i].tx
+    while [r le last] [
+        int n = prose_parts k, r, from, to
+        int j = 0
+        while [j lt n] [
+            float a = prose_part_from j
+            float w = [prose_part_to j] sub a
+            if [radius gt 0.0] [ paint_round [ox add a], [oy add [prose_row_y k, r]], w, [prose_row_h k, r], radius, color, alpha ]
+            else [ paint_fill [ox add a], [oy add [prose_row_y k, r]], w, [prose_row_h k, r], color, alpha ]
+            j = j add 1
+        ]
+        r = r add 1
+    ]
+    = 0
+]
+# Calls for every run of bytes that share a style: 0 marks behind the letters,
+# 1 lines under links, 2 lines through, 3 the box behind code.
+fn runs [int i, float oy, int way, float a] int [
+    int k = doc.list[i].prose
+    ptr int d = doc.list[i].data
+    int n = doc.list[i].n
+    float s = size_of doc.list[i].kind
+    float ox = doc.list[i].x add doc.list[i].tx
+    int from = 0
+    while [from lt n] [
+        int v = d[from]
+        int same = kind_of_run v, way
+        int to = from add 1
+        while [to lt n] [
+            if [[kind_of_run d[to], way] ne same] [ break ]
+            to = to add 1
+        ]
+        if [same ne 0] [
+            int r = prose_row k, from
+            int last = prose_row k, to
+            while [r le last] [
+                int parts = prose_parts k, r, from, to
+                float base = oy add [prose_row_base k, r]
+                int j = 0
+                while [j lt parts] [
+                    float x = ox add [prose_part_from j]
+                    float w = [prose_part_to j] sub [prose_part_from j]
+                    if [way eq 0] [
+                        float part = 0.4
+                        if [not kit.dark] [
+                            part = 0.22
+                            if [kit.pencil lt 2 or kit.pencil eq 4] [ part = 0.6 ]
+                        ]
+                        paint_round [x sub [s mul 0.12]], [base sub [s mul 1.049]], [w add [s mul 0.24]], [s mul 1.37], 4.0, kit.ac, [kit.light [part mul a]]
+                    ]
+                    if [way eq 3] [ paint_round [x sub [s mul 0.14]], [base sub [s mul 1.0]], [w add [s mul 0.28]], [s mul 1.36], 5.0, [code_box i], [kit.light a] ]
+                    if [way eq 1] [
+                        int color = kit.mu
+                        if [hover_i eq i and hover_link eq same] [ color = kit.tx ]
+                        paint_fill x, [base add 3.0], w, [kit.high 1.0, [s mul 0.08]], color, [kit.light a]
+                    ]
+                    if [way eq 2] [ paint_fill x, [base sub [s mul 0.31]], w, [kit.high 1.0, [s mul 0.066]], [ink_of i], [kit.light a] ]
+                    j = j add 1
+                ]
+                r = r add 1
+            ]
+        ]
+        from = to
+    ]
+    = 0
+]
+# Darker or lighter than what it stands on.
+fn code_box [int i] int [
+    int kind = doc.list[i].kind
+    if [kind eq doc.quote or kind eq doc.cell] [ = kit.s3 ]
+    = kit.s2
+]
+pub int hover_i = -1
+pub int hover_link = 0
+fn ink_of [int i] int [
+    if [doc.list[i].kind ne doc.todo] [ = kit.tx ]
+    = kit.mix kit.mu, kit.tx, [kit.go [900000 add i], [as_float doc.list[i].done], 160, kit.ease]
+]
+fn as_float [bool on] float [
+    if [on] [ = 1.0 ]
+    = 0.0
+]
+
+ptr float wave = null
+fn squiggle [float x, float y, float w, int alpha] int [
+    if [not wave] [ wave = sys.alloc 400 ]
+    int n = 0
+    float at = 0.0
+    while [at le w and n lt 199] [
+        float up = 0.0
+        if [[n mod 4] eq 1] [ up = 0.0 sub 1.4 ]
+        if [[n mod 4] eq 3] [ up = 1.4 ]
+        wave[n mul 2] = x add at
+        wave[n mul 2 add 1] = y add up
+        at = at add 1.6
+        n = n add 1
+    ]
+    = paint_poly wave, n, false, 1.5, kit.bad, alpha
+]
+fn paint_ranges [int i, float oy, float a] int [
+    int k = 0
+    while [k lt found_count] [
+        if [found[k].i eq i and k ne found_now] [ fill_range i, oy, found[k].from, found[k].to, kit.s3, 255, 4.0 ]
+        k = k add 1
+    ]
+    if [found_now ge 0 and found_now lt found_count] [
+        if [found[found_now].i eq i] [ fill_range i, oy, found[found_now].from, found[found_now].to, kit.ac, 255, 4.0 ]
+    ]
+    if [doc.selected [] and [active or keep_selected] and not past] [
+        if [doc.part i] [
+            float part = 0.55
+            if [kit.pencil eq 5] [ part = 0.3 ]
+            if [not kit.dark] [ part = 0.28 ]
+            fill_range i, oy, doc.part_from, doc.part_to, kit.ac, [kit.light part], 4.0
+        ]
+    ]
+    = 0
+]
+pub bool keep_selected = false
+fn paint_over [int i, float oy, float a] int [
+    int p = doc.list[i].prose
+    float ox = doc.list[i].x add doc.list[i].tx
+    if [found_now ge 0 and found_now lt found_count] [
+        if [found[found_now].i eq i] [
+            int from = found[found_now].from
+            int to = found[found_now].to
+            int r = prose_row p, from
+            int last = prose_row p, to
+            while [r le last] [
+                int n = prose_parts p, r, from, to
+                int j = 0
+                while [j lt n] [
+                    float x = prose_part_from j
+                    kit.clip [ox add x], [oy add [prose_row_y p, r]], [[prose_part_to j] sub x], [prose_row_h p, r]
+                    paint_prose p, ox, oy, kit.on_ac, 255
+                    kit.unclip []
+                    prose_parts p, r, from, to
+                    j = j add 1
+                ]
+                r = r add 1
+            ]
+        ]
+    ]
+    int k = 0
+    while [k lt wrong_count and not past] [
+        if [wrong[k].i eq i and wrong[k].to le doc.list[i].n] [
+            int r = prose_row p, wrong[k].from
+            int n = prose_parts p, r, wrong[k].from, wrong[k].to
+            if [n gt 0] [ squiggle [ox add [prose_part_from 0]], [oy add [prose_row_base p, r] add 4.0], [[prose_part_to 0] sub [prose_part_from 0]], [kit.light a] ]
+        ]
+        k = k add 1
+    ]
+    if [half_i eq i and half_to gt half_from] [
+        int r = prose_row p, half_from
+        int n = prose_parts p, r, half_from, half_to
+        if [n gt 0] [ paint_fill [ox add [prose_part_from 0]], [oy add [prose_row_base p, r] add 3.0], [[prose_part_to 0] sub [prose_part_from 0]], 1.5, kit.tx, 255 ]
+    ]
+    = 0
+]
+
+# The check of a finished line: two strokes, turned by 42 degrees.
+ptr float check_points = null
+fn paint_check [int i, float x, float y, float a] int [
+    float on = kit.go [800000 add i], [as_float doc.list[i].done], 160, kit.ease
+    paint_round x, [y add [em mul 0.26]], [em mul 1.2], [em mul 1.2], [em mul 0.36], [kit.mix kit.ac, kit.s3, on], [kit.light a]
+    float k = kit.go [700000 add i], [as_float doc.list[i].done], 280, kit.snap
+    if [k le 0.02] [ = 0 ]
+    if [not check_points] [ check_points = sys.alloc 8 ]
+    float w = em mul 0.32
+    float h = em mul 0.62
+    float t = em mul 0.13
+    float cx = x add [em mul 0.43] add [w div 2.0]
+    float cy = y add [em mul 0.44] add [h div 2.0]
+    # The middle of the lines of a box with a right and a bottom border.
+    float c = 0.7431 mul k
+    float s = 0.6691 mul k
+    float ax = 0.0 sub [w div 2.0]
+    float by = [h sub t] div 2.0
+    float bx = [w sub t] div 2.0
+    float ay = 0.0 sub [h div 2.0]
+    check_points[0] = cx add [ax mul c] sub [by mul s]
+    check_points[1] = cy add [ax mul s] add [by mul c]
+    check_points[2] = cx add [bx mul c] sub [by mul s]
+    check_points[3] = cy add [bx mul s] add [by mul c]
+    check_points[4] = cx add [bx mul c] sub [ay mul s]
+    check_points[5] = cy add [bx mul s] add [ay mul c]
+    = paint_poly check_points, 3, false, [t mul k], kit.on_ac, [kit.light a]
+]
+
+fn hint_of [int i] str [
+    if [doc.list[i].n ne 0 or past] [ = null ]
+    if [i eq 0 and doc.list[i].kind eq doc.h1] [ = say.w_hint [] ]
+    if [doc.list[i].kind eq doc.p and [[i eq doc.cp and active] or doc.count eq 2]] [ = say.w_line [] ]
+    = null
+]
+fn paint_para [int i] int [
+    float to = 1.0
+    if [writing and notes.fade and i ne here and not past] [
+        to = 0.34
+        # A table is one, and so is a list.
+        int k = doc.list[i].kind
+        bool same = false
+        if [here lt doc.count] [ same = k eq doc.list[here].kind or [doc.is_list k and doc.is_list doc.list[here].kind] ]
+        if [same and k eq doc.cell] [ if [[doc.table_start i] eq [doc.table_start here]] [ to = 1.0 ] ]
+        if [same and doc.is_list k] [ if [[list_start i] eq [list_start here]] [ to = 1.0 ] ]
+    ]
+    float a = fade_to i, to
+    int alpha = kit.light a
+    int kind = doc.list[i].kind
+    float x = doc.list[i].x
+    float y = doc.list[i].y sub top
+    float w = doc.list[i].w
+    float h = doc.list[i].h
+    if [kind eq doc.hr] [
+        float cx = left add [wide div 2.0]
+        paint_dot [cx sub 22.0], [y add 2.5], 2.2, kit.mu, alpha
+        paint_dot cx, [y add 2.5], 2.2, kit.mu, alpha
+        paint_dot [cx add 22.0], [y add 2.5], 2.2, kit.mu, alpha
+        if [doc.selected [] and not past] [ if [doc.part i and doc.from_p lt i and doc.to_p gt i] [ paint_round [cx sub 33.0], [y sub 6.0], 66.0, 17.0, 4.0, kit.ac, 70 ] ]
+        = 0
+    ]
+    if [doc.list[i].gone] [
+        kit.zone ids.gone, i, x, y, w, h, 14.0
+        paint_round x, y, w, h, 14.0, [kit.mix kit.s3, kit.s2, [kit.over [600000 add i], [kit.hot ids.gone, i]]], 255
+    ]
+    if [[kind eq doc.quote or kind eq doc.pre] and not doc.list[i].gone] [ paint_round x, y, w, h, 14.0, kit.s1, alpha ]
+    if [kind eq doc.cell] [ paint_cell i, x, y, w, h, alpha ]
+    float oy = y add doc.list[i].ty
+    float ox = x add doc.list[i].tx
+    int p = doc.list[i].prose
+    float s = size_of kind
+    int ink = ink_of i
+    float base = oy add [prose_row_base p, 0]
+    if [kind eq doc.ul] [ paint_dot [x add [em mul 1.45] sub [em mul 0.75]], [base sub [em mul 0.33]], [em mul 0.165], kit.mu, alpha ]
+    if [kind eq doc.ol] [
+        str n = text.join [text.number [doc.number_of i]], '.'
+        float nw = kit.line [0.0 sub 9000.0], 0.0, n, [face notes.letters], em, 400, 0.0, 0, 1
+        kit.line [ox sub nw sub [em mul 0.28]], [oy add [[prose_row_h p, 0] div 2.0]], n, [face notes.letters], em, 400, 0.0, kit.mu, alpha
+    ]
+    if [kind eq doc.todo] [ paint_check i, x, y, a ]
+    if [kind eq doc.pre and doc.list[i].info ne 0] [
+        # What it is written in, where the first line leaves room for it.
+        str name = doc.url doc.list[i].info
+        if [str.eq name, '---' or str.starts name, ' '] [ name = '' ]
+        float nw = text_measure name, 12.0, 500
+        float used = 0.0
+        if [[prose_parts p, 0, [prose_row_start p, 0], [prose_row_end p, 0]] gt 0] [ used = prose_part_to 0 ]
+        if [ox add used add nw add 30.0 lt x add w] [ kit.words [x add w sub nw sub 14.0], [base sub [s mul 0.32]], name, 12.0, 500, kit.mu, alpha ]
+    ]
+    runs i, oy, 3, a
+    runs i, oy, 0, a
+    paint_ranges i, oy, a
+    runs i, oy, 1, a
+    str hint = hint_of i
+    if [hint] [ kit.line ox, [oy add [[prose_row_h p, 0] div 2.0]], hint, [face notes.letters], s, [weight_of i], [spacing_of kind], kit.mu, [kit.light [a mul 0.75]] ]
+    paint_prose p, ox, oy, ink, alpha
+    runs i, oy, 2, a
+    paint_over i, oy, a
+    = 0
+]
+fn list_start [int i] int [
+    while [i gt 0] [
+        if [not doc.is_list doc.list[i sub 1].kind or [doc.list[i].deep eq 0 and doc.list[i sub 1].deep eq 0 and doc.list[i sub 1].kind ne doc.list[i].kind]] [ break ]
+        i = i sub 1
+    ]
+    = i
+]
+# A cell. Only the corners of the whole table are rounder.
+fn paint_cell [int i, float x, float y, float w, float h, int alpha] int [
+    int s = doc.table_start i
+    int c = doc.columns i
+    int end = doc.table_end i
+    int k = i sub s
+    int color = kit.s1
+    if [k lt c] [ color = kit.s2 ]
+    bool a = k eq 0
+    bool b = k eq c sub 1
+    bool d = k eq end sub s sub c
+    bool e = k eq end sub s sub 1
+    if [not a and not b and not d and not e] [ = paint_round x, y, w, h, 7.0, color, alpha ]
+    # The box is painted four times, each time for the corner it is right for.
+    float mx = kit.whole [x add [w div 2.0]]
+    float my = kit.whole [y add [h div 2.0]]
+    corner x, y, w, h, [x sub 1.0], [y sub 1.0], [mx sub x add 1.0], [my sub y add 1.0], a, color, alpha
+    corner x, y, w, h, mx, [y sub 1.0], [x add w add 1.0 sub mx], [my sub y add 1.0], b, color, alpha
+    corner x, y, w, h, [x sub 1.0], my, [mx sub x add 1.0], [y add h add 1.0 sub my], d, color, alpha
+    = corner x, y, w, h, mx, my, [x add w add 1.0 sub mx], [y add h add 1.0 sub my], e, color, alpha
+]
+fn corner [float x, float y, float w, float h, float cx, float cy, float cw, float ch, bool round, int color, int alpha] int [
+    kit.clip cx, cy, cw, ch
+    float r = 7.0
+    if [round] [ r = 14.0 ]
+    paint_round x, y, w, h, r, color, alpha
+    = kit.unclip []
+]
+
+pub fn paint [] int [
+    int i = 0
+    float bottom = [stage_h []] add 0.0
+    kit.zone_field ids.paper, 0, left, 56.0, wide, [bottom sub 56.0], 8.0, cursor_text
+    while [i lt doc.count] [
+        float y = doc.list[i].y sub top
+        if [y sub 20.0 gt bottom] [ break ]
+        if [y add doc.list[i].h add 20.0 gt 0.0] [ paint_para i ]
+        i = i add 1
+    ]
+    if [active and caret_on and not past and doc.count gt 0] [
+        if [doc.list[doc.cp].kind eq doc.hr] [ = 0 ]
+        caret_place doc.cp, doc.cb
+        int color = kit.ac
+        if [not kit.dark] [ color = kit.tx ]
+        float thin = 1.0
+        if [[stage_scale []] lt 1.5] [ thin = 1.5 ]
+        paint_fill caret_x, [caret_y sub top], thin, caret_h, color, 255
+    ]
+    = 0
+]
+
+# ---- Moving the caret -----------------------------------------------------
+
+pub float goal = -1.0
+pub fn row_edge [int way] int [
+    int k = doc.list[doc.cp].prose
+    int r = prose_row k, doc.cb
+    if [way lt 0] [ = prose_row_start k, r ]
+    int end = prose_row_end k, r
+    # The space where a row wraps belongs to it, but not the place after.
+    if [r add 1 lt [prose_rows k] and end gt [prose_row_start k, r]] [ end = prose_step k, end, [0 sub 1], 0 ]
+    = end
+]
+# Goes a row up or down and keeps to the same column.
+pub fn row_step [int way] bool [
+    caret_place doc.cp, doc.cb
+    if [goal lt 0.0] [ goal = caret_x ]
+    int i = doc.cp
+    int k = doc.list[i].prose
+    int r = [prose_row k, doc.cb] add way
+    if [r ge 0 and r lt [prose_rows k]] [
+        doc.cb = prose_at k, [goal sub doc.list[i].x sub doc.list[i].tx], [[prose_row_y k, r] add 2.0]
+        # At a wrap the place after the row looks like the row below.
+        if [[prose_row k, doc.cb] gt r] [ doc.cb = prose_step k, doc.cb, [0 sub 1], 0 ]
+        = true
+    ]
+    int to = i add way
+    if [doc.list[i].kind eq doc.cell] [
+        int s = doc.table_start i
+        int c = doc.columns i
+        to = i add [way mul c]
+        if [to lt s] [ to = s sub 1 ]
+        if [to ge [doc.table_end i]] [ to = doc.table_end i ]
+    ] else [
+        # Into a table by the column under the caret.
+        if [to ge 0 and to lt doc.count] [
+            if [doc.list[to].kind eq doc.cell] [
+                int c = doc.columns to
+                int first = to
+                if [way lt 0] [ first = to sub c add 1 ]
+                int n = 0
+                to = first
+                while [n lt c] [
+                    if [goal ge doc.list[first add n].x] [ to = first add n ]
+                    n = n add 1
+                ]
+            ]
+        ]
+    ]
+    if [to ge 0 and to lt doc.count] [ if [doc.list[to].kind eq doc.hr] [ to = to add way ] ]
+    if [to lt 0 or to ge doc.count] [
+        if [way lt 0] [ doc.cb = 0 ] else [ doc.cb = doc.list[i].n ]
+        = false
+    ]
+    k = doc.list[to].prose
+    r = 0
+    if [way lt 0] [ r = [prose_rows k] sub 1 ]
+    doc.cp = to
+    doc.cb = prose_at k, [goal sub doc.list[to].x sub doc.list[to].tx], [[prose_row_y k, r] add 2.0]
+    = true
+]
+pub fn side_step [int way, bool word] bool [
+    int i = doc.cp
+    int k = doc.list[i].prose
+    if [way gt 0 and doc.cb ge doc.list[i].n or [way lt 0 and doc.cb le 0]] [
+        int to = i add way
+        while [to ge 0 and to lt doc.count] [
+            if [doc.list[to].kind ne doc.hr] [ break ]
+            to = to add way
+        ]
+        if [to lt 0 or to ge doc.count] [ = false ]
+        doc.cp = to
+        doc.cb = 0
+        if [way lt 0] [ doc.cb = doc.list[to].n ]
+        = true
+    ]
+    int kind = 0
+    if [word] [
+        kind = 2
+        if [way lt 0] [ kind = 1 ]
+    ]
+    doc.cb = prose_step k, doc.cb, way, kind
+    = true
+]
+# The bytes of the word around a place.
+pub int word_from = 0
+pub int word_to = 0
+pub fn word_at [int i, int b] int [
+    int k = doc.list[i].prose
+    int n = doc.list[i].n
+    word_from = b
+    word_to = b
+    if [n eq 0] [ = 0 ]
+    if [b eq n or not [prose_edge k, b, true]] [ word_from = prose_step k, b, [0 sub 1], 1 ]
+    word_to = prose_step k, word_from, 1, 2
+    # Between two words it is the space there.
+    if [word_to lt b] [
+        word_from = word_to
+        word_to = prose_step k, b, 1, 1
+    ]
+    = 0
+]
+
+
+# ---- For paper ------------------------------------------------------------
+
+pub fn first_base [int i] float [ = prose_row_base doc.list[i].prose, 0 ]
+# The number in front of a line, as a paragraph of its own.
+int number_text = 0
+pub float number_wide = 0.0
+pub float number_top = 0.0
+pub fn number_prose [int i] int [
+    if [number_text eq 0] [ number_text = prose_new [] ]
+    prose_text number_text, [text.join [text.number [doc.number_of i]], '.'], [face notes.letters], em, 400, 0.0, [line_of doc.ol], 0.0
+    number_wide = prose_w number_text
+    number_top = 0.0
+    = number_text
+]
+# The marks (0), links (1), lines through (2) and code (3) of one row.
+pub struct Run [
+    pub int what
+    pub float x
+    pub float w
+    pub int link
+]
+pub ptr Run run_list = null
+pub fn row_runs [int i, int r] int [
+    if [not run_list] [ run_list = sys.alloc 200 ]
+    int k = doc.list[i].prose
+    ptr int d = doc.list[i].data
+    int start = prose_row_start k, r
+    int end = prose_row_end k, r
+    int count = 0
+    int way = 0
+    while [way lt 4] [
+        int from = start
+        while [from lt end] [
+            int same = kind_of_run d[from], way
+            int to = from add 1
+            while [to lt end] [
+                if [[kind_of_run d[to], way] ne same] [ break ]
+                to = to add 1
+            ]
+            if [same ne 0] [
+                int parts = prose_parts k, r, from, to
+                int j = 0
+                while [j lt parts and count lt 200] [
+                    run_list[count] = Run [way, [prose_part_from j], [[prose_part_to j] sub [prose_part_from j]], same]
+                    count = count add 1
+                    j = j add 1
+                ]
+            ]
+            from = to
+        ]
+        way = way add 1
+    ]
+    = count
+]
+fn kind_of_run [int v, int way] int [
+    if [way eq 1] [ = v shr doc.link_shift ]
+    if [way eq 2] [ = v band doc.strike ]
+    if [way eq 3] [ = v band doc.code ]
+    = v band doc.mark
+]

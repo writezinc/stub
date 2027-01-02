@@ -1,0 +1,273 @@
+# A note as a file. Stub keeps everything itself; a file is for taking a note
+# somewhere else.
+use 'rve' only [stage_w, paint_round, cursor_text, text_measure]
+use './text.zn' as text
+use './kit.zn' as kit
+use './frame.zn' as frame
+use './doc.zn' as doc
+use './mark.zn' as mark
+use './keep.zn' as keep
+use './notes.zn' as notes
+use './page.zn' as page
+use './field.zn' as field
+use './bar.zn' as bar
+use './box.zn' as box
+use './pdf.zn' as pdf
+use './run.zn' as run
+use './art.zn' as art
+use './words.zn' as say
+use './ids.zn' as ids
+
+# 0 Markdown, 1 text, 2 PDF.
+pub int kind = 0
+pub ptr field.Field name = null
+fn ending [int k] str [
+    = match k [
+        is 0 [ '.md' ]
+        is 1 [ '.txt' ]
+        else [ '.pdf' ]
+    ]
+]
+# Where files go when nobody said otherwise.
+pub fn folder [] str [
+    if [[str.len notes.folder] gt 0] [ if [run.is_folder notes.folder] [ = notes.folder ] ]
+    str docs = text.join [run.home []], '/Documents'
+    if [run.is_folder docs] [ = docs ]
+    = run.home []
+]
+fn clean [str s] str [
+    ptr text.Text t = text.new []
+    int i = 0
+    bool gap = true
+    while [i lt str.len s] [
+        int c = text.byte s, i
+        if [c lt 32 or c eq 47 or c eq 92 or c eq 58 or c eq 42 or c eq 63 or c eq 34 or c eq 60 or c eq 62 or c eq 124] [ c = 32 ]
+        if [c ne 32 or not gap] [ text.put t, c ]
+        gap = c eq 32
+        i = i add 1
+    ]
+    str out = text.take t
+    text.free t
+    str done = text.trim out
+    sys.free out
+    = done
+]
+# Every note as a Markdown file in a new folder in this one. How many, or -1.
+# It uses the page, so the note has to be shown again after it.
+pub str all_folder = null
+pub fn write_all [str dir] int [
+    str day = text.join 'Stub ', [text.iso [text.now []]]
+    str place = text.own [text.join [text.join dir, '/'], day]
+    str first = text.own place
+    int k = 2
+    while [fs.exists place] [
+        sys.free place
+        place = text.own [text.join [text.join first, ' '], [text.number k]]
+        k = k add 1
+    ]
+    sys.free first
+    if [all_folder] [ sys.free all_folder ]
+    all_folder = place
+    fs.mkdir place
+    if [not [run.is_folder place]] [ = -1 ]
+    int made = 0
+    int i = 0
+    while [i lt notes.count] [
+        if [notes.all[i].gone eq 0 and not [notes.is_empty i]] [
+            str title = clean notes.all[i].name
+            if [[str.len title] eq 0] [ title = say.w_untitled [] ]
+            title = text.own title
+            str file = text.own [text.fill '~1/~2.md', place, title, '']
+            k = 2
+            while [fs.exists file] [
+                sys.free file
+                file = text.own [text.join [text.fill '~1/~2 ~3', place, title, [text.number k]], '.md']
+                k = k add 1
+            ]
+            doc.read notes.all[i].now
+            bool ok = write file, 0
+            sys.free title
+            sys.free file
+            if [not ok] [ = -1 ]
+            made = made add 1
+        ]
+        i = i add 1
+    ]
+    = made
+]
+fn file_name [] str [
+    str s = clean name[0].words
+    if [[str.len s] eq 0] [ s = say.w_untitled [] ]
+    = text.join s, [ending kind]
+]
+pub fn file_path [] str [ = text.join [text.join [folder []], '/'], [file_name []] ]
+pub fn base_of [str file] str [
+    int i = str.len file
+    while [i gt 0 and [text.byte file, [i sub 1]] ne 47] [ i = i sub 1 ]
+    = text.part file, i, [str.len file]
+]
+pub fn open [int k] int [
+    if [not name] [ name = field.make 80 ]
+    if [k ge 0] [ kind = k ]
+    str s = bar.name_of notes.cur
+    str file = notes.all[notes.cur].file
+    if [file] [
+        s = base_of file
+        int i = str.len s
+        while [i gt 0 and [text.byte s, i] ne 46] [ i = i sub 1 ]
+        if [i gt 0] [ s = text.part s, 0, i ]
+    ]
+    int n = str.len s
+    if [n gt 180] [
+        n = 180
+        while [[[text.byte s, n] band 192] eq 128] [ n = n sub 1 ]
+    ]
+    field.set name, [text.part s, 0, n]
+    field.select_all name
+    frame.open frame.save
+    = kit.focus ids.name_input, 0, true
+]
+# Writes the note there. The words of a file never break in the middle: it is
+# written beside and then put in place.
+pub fn write [str file, int k] bool [
+    if [k eq 2] [ = put_there file, null ]
+    str s = as_file k
+    bool ok = put_there file, s
+    sys.free s
+    = ok
+]
+# Without words it is the note as a PDF.
+fn put_there [str file, str s] bool [
+    # A link stays one, and what it leads to is written.
+    str there = run.real_path file
+    str new = text.own [text.join there, '.new']
+    bool ok = false
+    if [s] [ ok = [fs.write_text new, s] ne 0 ] else [ ok = pdf.write new ]
+    if [ok] [
+        run.same_rights there, new
+        ok = [fs.rename new, there] ne 0
+    ]
+    if [not ok] [ fs.remove new ]
+    sys.free new
+    sys.free there
+    = ok
+]
+# Writes the note back to the file it came from and leaves all that is the same
+# as it was there. 1 when it did, 0 when it could not write, and 2 when
+# something in the file would be lost. The page has to be shown again after it.
+pub fn write_back [str file] int [
+    int k = kind_of file
+    if [k eq 2] [ = 2 ]
+    ptr text.Text raw = run.read_file file
+    if [not raw] [ = 0 ]
+    str first = text.peek raw
+    bool two = raw[0].n ge 2 and [[text.byte first, 0] ge 254]
+    bool sign = raw[0].n ge 3 and [text.byte first, 0] eq 239 and [text.byte first, 1] eq 187 and [text.byte first, 2] eq 191
+    str s = text.decode raw
+    text.free raw
+    if [not s] [ = 2 ]
+    str out = null
+    if [not two] [ out = keep.merge s, [k eq 0] ]
+    sys.free s
+    if [not out] [ = 2 ]
+    if [sign] [
+        ptr text.Text t = text.new []
+        text.put t, 239
+        text.put t, 187
+        text.put t, 191
+        text.add t, out
+        sys.free out
+        out = text.take t
+        text.free t
+    ]
+    bool ok = put_there file, out
+    sys.free out
+    = ok as int
+]
+# The note on the page as Markdown or as text. The caller frees it.
+pub fn as_file [int k] str [
+    if [k eq 0] [ = mark.to_markdown [] ]
+    = text_form []
+]
+fn text_form [] str [
+    str all = doc.plain false
+    ptr text.Text t = text.new []
+    int lines = 0
+    int i = 0
+    str s = text.trim all
+    int n = str.len s
+    while [i lt n] [
+        int c = text.byte s, i
+        if [c eq 10] [ lines = lines add 1 ] else [ lines = 0 ]
+        if [lines le 2] [ text.put t, c ]
+        i = i add 1
+    ]
+    text.put t, 10
+    str out = text.take t
+    text.free t
+    sys.free all
+    = out
+]
+pub fn kind_of [str file] int [
+    str low = text.small file
+    if [text.ends low, '.pdf'] [ = 2 ]
+    if [text.ends low, '.txt'] [ = 1 ]
+    = 0
+]
+
+fn body [float top] float [
+    float x = frame.x add 24.0
+    float w = frame.w sub 48.0
+    float side = 96.0
+    float ix = x add side
+    float iw = w sub side
+    kit.words_fit x, [top add 20.0], [say.w_file_name []], 14.0, 500, kit.tx, 255, [side sub 8.0]
+    paint_round ix, top, iw, 40.0, 10.0, kit.s2, 255
+    kit.zone_field ids.name_input, 0, ix, top, iw, 40.0, 10.0, cursor_text
+    if [not kit.dry] [ field.paint name, [ix add 12.0], [top add 20.0], [iw sub 24.0], 14.0, '', kit.tx, [kit.focused ids.name_input, 0] ]
+    top = top add 50.0
+    kit.words_fit x, [top add 20.0], [say.w_folder []], 14.0, 500, kit.tx, 255, [side sub 8.0]
+    str change = say.w_change []
+    float cw = kit.button_w change, 13.0, 14.0
+    kit.words_fit [ix add 12.0], [top add 20.0], [box.short_path [folder []]], 14.0, 400, kit.mu, 255, [iw sub cw sub 24.0]
+    kit.button ids.place, 0, [x add w sub cw], [top add 2.0], cw, 36.0, change, 13.0, 1
+    top = top add 50.0
+    kit.words_fit x, [top add 20.0], [say.w_kind []], 14.0, 500, kit.tx, 255, [side sub 8.0]
+    frame.bar ids.ending, 0, ix, [top add 2.0], iw, kind, [say.w_md []], [say.w_txt []], [say.w_pdf []]
+    kit.words_fit [ix add 12.0], [top add 50.0], [note_of kind], 13.0, 400, kit.mu, 255, [iw sub 12.0]
+    top = top add 78.0
+    str here = notes.all[notes.cur].file
+    str there = file_path []
+    bool taken = fs.exists there
+    str go = say.w_save []
+    str note = null
+    if [here] [ note = say.w_also_in [base_of here] ]
+    if [here and taken] [ if [str.eq here, there] [ taken = false ] ]
+    if [taken] [
+        note = say.w_is_there [file_name []]
+        go = say.w_replace_file []
+    ]
+    if [note] [ top = top add [kit.block x, top, note, 13.0, 400, 19.5, w, kit.mu, 255] add 14.0 ]
+    frame.foot top, ids.save_go, [say.w_cancel []], 1, go, 0
+    = top add 36.0 add 24.0
+]
+fn note_of [int k] str [
+    = match k [
+        is 0 [ say.w_md_note [] ]
+        is 1 [ say.w_txt_note [] ]
+        else [ say.w_pdf_note [] ]
+    ]
+]
+pub fn paint [] int [
+    frame.place 480.0, 0.45
+    kit.measure true
+    float high = body frame.head_h
+    kit.measure false
+    frame.pinned = frame.head_h
+    float top = frame.begin_sheet high
+    frame.cut_all []
+    body [top add frame.head_h]
+    frame.cut_done []
+    frame.head [say.w_save_as []]
+    = frame.end_sheet []
+]

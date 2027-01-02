@@ -1,0 +1,219 @@
+# One line to type in: the search box, a file name, an address.
+use 'rve' as ui
+use './text.zn' as text
+use './kit.zn' as kit
+use './edit.zn' as edit
+
+pub struct Field [
+    pub str words
+    pub int caret
+    pub int anchor
+    float scroll
+    float x
+    float size
+    int most
+    # Letters an input method still changes.
+    int half
+    int blink
+]
+pub fn make [int most] ptr Field [
+    ptr Field f = sys.alloc 1
+    f[0] = Field [[text.own ''], 0, 0, 0.0, 0.0, 15.0, most, 0, 0]
+    = f
+]
+pub fn set [ptr Field f, str s] int [
+    str next = text.own s
+    sys.free f[0].words
+    f[0].words = next
+    f[0].caret = str.len next
+    f[0].anchor = f[0].caret
+    f[0].scroll = 0.0
+    f[0].half = 0
+    f[0].blink = kit.now
+    kit.dirty = true
+    = 0
+]
+pub fn select_all [ptr Field f] int [
+    f[0].anchor = 0
+    f[0].caret = str.len f[0].words
+    kit.dirty = true
+    = 0
+]
+fn low_end [ptr Field f] int [
+    if [f[0].anchor lt f[0].caret] [ = f[0].anchor ]
+    = f[0].caret
+]
+fn high_end [ptr Field f] int [
+    if [f[0].anchor gt f[0].caret] [ = f[0].anchor ]
+    = f[0].caret
+]
+fn swap [ptr Field f, int a, int b, str s] int [
+    ptr text.Text t = text.new []
+    text.add_part t, f[0].words, 0, a
+    int i = 0
+    while [i lt str.len s] [
+        int c = text.byte s, i
+        if [c ge 32] [ text.put t, c ]
+        if [c eq 9 or c eq 10] [ text.put t, 32 ]
+        i = i add 1
+    ]
+    int at = t[0].n
+    text.add_part t, f[0].words, b, [str.len f[0].words]
+    int n = t[0].n
+    str next = text.take t
+    text.free t
+    if [f[0].most gt 0 and n gt f[0].most mul 4] [
+        sys.free next
+        = 0
+    ]
+    sys.free f[0].words
+    f[0].words = next
+    f[0].caret = at
+    f[0].anchor = at
+    f[0].blink = kit.now
+    kit.dirty = true
+    = 1
+]
+pub fn typed [ptr Field f, str s] int [
+    end_half f
+    = swap f, [low_end f], [high_end f], s
+]
+fn end_half [ptr Field f] int [
+    if [f[0].half eq 0] [ = 0 ]
+    int n = f[0].half
+    f[0].half = 0
+    = swap f, [f[0].caret sub n], f[0].caret, ''
+]
+pub fn half [ptr Field f, str s] int [
+    end_half f
+    if [[str.len s] eq 0] [ = 0 ]
+    swap f, [low_end f], [high_end f], s
+    f[0].half = str.len s
+    = 1
+]
+fn before [str s, int i] int [
+    i = i sub 1
+    while [i gt 0 and [[text.byte s, i] band 192] eq 128] [ i = i sub 1 ]
+    if [i lt 0] [ = 0 ]
+    = i
+]
+fn after [str s, int i] int [
+    int n = str.len s
+    if [i ge n] [ = n ]
+    = i add [text.letter_bytes [text.byte s, i]]
+]
+fn word_step [str s, int i, int way] int [
+    int n = str.len s
+    if [way lt 0] [
+        while [i gt 0 and text.is_space [text.byte s, [i sub 1]]] [ i = i sub 1 ]
+        while [i gt 0 and not text.is_space [text.byte s, [i sub 1]]] [ i = i sub 1 ]
+        = i
+    ]
+    while [i lt n and text.is_space [text.byte s, i]] [ i = i add 1 ]
+    while [i lt n and not text.is_space [text.byte s, i]] [ i = i add 1 ]
+    = i
+]
+# True when the key meant something here. `changed` says that the words did.
+pub bool changed = false
+pub fn key [ptr Field f, int code, bool ctrl, bool shift] bool [
+    changed = false
+    str s = f[0].words
+    int a = low_end f
+    int b = high_end f
+    if [code eq 8] [
+        if [a eq b] [
+            a = before s, b
+            if [ctrl] [ a = word_step s, b, -1 ]
+        ]
+        changed = a ne b
+        swap f, a, b, ''
+        = true
+    ]
+    if [code eq 127] [
+        if [a eq b] [
+            b = after s, a
+            if [ctrl] [ b = word_step s, a, 1 ]
+        ]
+        changed = a ne b
+        swap f, a, b, ''
+        = true
+    ]
+    if [ctrl and code eq 97] [ = [select_all f] eq 0 or true ]
+    if [ctrl and [code eq 99 or code eq 120]] [
+        if [a eq b] [ = true ]
+        ui.stage_set_clipboard [text.part s, a, b]
+        if [code eq 120] [
+            swap f, a, b, ''
+            changed = true
+        ]
+        = true
+    ]
+    if [ctrl and code eq 118] [
+        str c = ui.stage_clipboard []
+        if [c] [
+            swap f, a, b, [text.trim c]
+            changed = true
+        ]
+        = true
+    ]
+    int to = -1
+    if [code eq 1073741904] [
+        to = before s, f[0].caret
+        if [ctrl] [ to = word_step s, f[0].caret, -1 ]
+        if [a ne b and not shift] [ to = a ]
+    ]
+    if [code eq 1073741903] [
+        to = after s, f[0].caret
+        if [ctrl] [ to = word_step s, f[0].caret, 1 ]
+        if [a ne b and not shift] [ to = b ]
+    ]
+    if [code eq 1073741898] [ to = 0 ]
+    if [code eq 1073741901] [ to = str.len s ]
+    if [to lt 0] [ = false ]
+    f[0].caret = to
+    if [not shift] [ f[0].anchor = to ]
+    f[0].blink = kit.now
+    kit.dirty = true
+    = true
+]
+pub fn press [ptr Field f, float mx, int clicks, bool drag] int [
+    int at = ui.text_at f[0].words, f[0].size, 400, [mx sub f[0].x add f[0].scroll]
+    f[0].blink = kit.now
+    kit.dirty = true
+    if [clicks ge 2 and not drag] [ = select_all f ]
+    f[0].caret = at
+    if [not drag] [ f[0].anchor = at ]
+    = 0
+]
+pub fn paint [ptr Field f, float x, float middle, float w, float size, str hint, int color, bool active] int [
+    f[0].x = x
+    f[0].size = size
+    str s = f[0].words
+    float at = ui.text_caret s, size, 400, f[0].caret
+    if [at sub f[0].scroll gt w sub 2.0] [ f[0].scroll = at sub w add 2.0 ]
+    if [at lt f[0].scroll] [ f[0].scroll = at ]
+    float high = size mul 1.21
+    float y = middle sub [high div 2.0]
+    kit.clip [x sub 1.0], [middle sub size], [w add 2.0], [size mul 2.0]
+    float ox = x sub f[0].scroll
+    if [f[0].caret ne f[0].anchor and active] [
+        float a = ui.text_caret s, size, 400, [low_end f]
+        float b = ui.text_caret s, size, 400, [high_end f]
+        float part = 0.55
+        if [not kit.dark] [ part = 0.28 ]
+        ui.paint_round [ox add a], y, [b sub a], high, 4.0, kit.ac, [kit.light part]
+    ]
+    if [[str.len s] eq 0] [ kit.words_fit x, middle, hint, size, 400, kit.mu, 255, w ]
+    else [ kit.words ox, middle, s, size, 400, color, 255 ]
+    if [active] [
+        if [f[0].half gt 0] [
+            float a = ui.text_caret s, size, 400, [f[0].caret sub f[0].half]
+            ui.paint_fill [ox add a], [y add high], [at sub a], 1.5, kit.tx, 255
+        ]
+        int gone = kit.now sub f[0].blink
+        if [gone gt 10000 or [gone div 530] mod 2 eq 0] [ ui.paint_fill [ox add at], y, 1.5, high, kit.tx, 255 ]
+        if [gone le 10000] [ kit.later [530 sub [gone mod 530]] ]
+        ui.stage_typing true, [ox add at], y, 2.0, high
+    ]
+    = kit.unclip []
+]

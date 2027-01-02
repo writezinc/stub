@@ -1,0 +1,2195 @@
+# Stub itself: what happens when something is pressed, typed or dropped, and
+# when a frame is drawn.
+use 'rve' only [stage_open, stage_close, stage_error, stage_minimum, stage_title, stage_fullscreen, stage_wait, stage_x, stage_y, stage_button, stage_clicks, stage_wheel_x, stage_wheel_y, stage_code, stage_repeat, stage_shift, stage_ctrl, stage_alt, stage_super, stage_input, stage_ticks, stage_w, stage_h, stage_begin, stage_end, stage_shot, stage_cursor, stage_capture, stage_typing, stage_set_clipboard, stage_frameless, stage_rounded, stage_x11, paint_ring, stage_light, stage_name, stage_handle, stage_minimize, stage_maximize, stage_maximized, stage_focused, stage_raise, stage_theme, stage_open_link, stage_font, stage_font_file, paint_fill, paint_round, text_measure, cursor_hand, cursor_arrow]
+use './text.zn' as text
+use './kit.zn' as kit
+use './doc.zn' as doc
+use './mark.zn' as mark
+use './notes.zn' as notes
+use './page.zn' as page
+use './edit.zn' as edit
+use './desk.zn' as desk
+use './bar.zn' as bar
+use './over.zn' as over
+use './field.zn' as field
+use './frame.zn' as frame
+use './windows.zn' as windows
+use './box.zn' as box
+use './save.zn' as save
+use './keep.zn' as keep
+use './behind.zn' as behind
+use './spell.zn' as spell
+use './update.zn' as update
+use './toast.zn' as toast
+use './run.zn' as run
+use './picker.zn' as picker
+use './words.zn' as say
+use './ids.zn' as ids
+
+bool over_now = false
+int seen_now = 0
+bool focused_now = true
+
+# ---- Looks ----------------------------------------------------------------
+
+pub fn dress [] int [
+    say.lang = notes.lang
+    bool night = notes.look eq 2
+    if [notes.look eq 0] [ night = [stage_theme []] ne 2 ]
+    kit.dress night, notes.pencil
+    page.refresh []
+    if [notes.spell and page.wrong_count eq 0] [ edit.spell_at = kit.now ]
+    if [not notes.spell] [ spell.stop [] ]
+    kit.dirty = true
+    = 0
+]
+fn say_title [] int [ = stage_title [text.join [bar.name_of notes.cur], ' - Stub'] ]
+
+# ---- Notes ----------------------------------------------------------------
+
+fn to_paper [] int [ = kit.focus 0, 0, false ]
+pub fn open_note [int i] int [
+    desk.leave_past false
+    over.close_all []
+    if [edit.save_at ne 0] [ kit.dirty = true ]
+    notes.cur = i
+    notes.all[i].open = true
+    notes.all[i].gone = 0
+    notes.touch i
+    notes.changed_own []
+    page.scroll_to 0.0, 0
+    page.extra = trouble_high []
+    edit.show_current []
+    int at = notes.all[i].at
+    if [notes.all[i].steps[at].cp ge 0] [ page.reveal_caret [] ]
+    edit.rest []
+    edit.changed []
+    say_title []
+    = to_paper []
+]
+fn new_note [str form] int [
+    int i = notes.cur add 1
+    if [i gt notes.count] [ i = notes.count ]
+    notes.make i, form
+    = open_note i
+]
+fn next_open [int i, bool first] int [
+    # The one after it, or before it; or the first of all.
+    int k = i add 1
+    if [first] [ k = 0 ]
+    while [k lt notes.count] [
+        if [notes.all[k].open and k ne i] [ = k ]
+        k = k add 1
+    ]
+    if [first] [ = -1 ]
+    k = i sub 1
+    while [k ge 0] [
+        if [notes.all[k].open] [ = k ]
+        k = k sub 1
+    ]
+    = -1
+]
+fn go_from [int i, int next, bool empty] int [
+    bool here = i eq notes.cur
+    if [here] [
+        if [next ge 0] [ open_note next ] else [ new_note '' ]
+    ]
+    if [empty] [
+        if [notes.cur ne i] [ i = notes.by_id notes.all[i].id ]
+        notes.remove i
+    ]
+    notes.changed_own []
+    edit.changed []
+    = 0
+]
+# The notes that were closed or deleted last, to open them again.
+ptr str shut_ids = null
+int shut_count = 0
+fn remember_shut [str id] int [
+    if [not shut_ids] [ shut_ids = sys.alloc 32 ]
+    if [shut_count eq 32] [
+        sys.free shut_ids[0]
+        int k = 1
+        while [k lt 32] [
+            shut_ids[k sub 1] = shut_ids[k]
+            k = k add 1
+        ]
+        shut_count = 31
+    ]
+    shut_ids[shut_count] = text.own id
+    shut_count = shut_count add 1
+    = 0
+]
+fn open_shut [] int [
+    while [shut_count gt 0] [
+        shut_count = shut_count sub 1
+        int i = notes.by_id shut_ids[shut_count]
+        sys.free shut_ids[shut_count]
+        if [i ge 0] [
+            if [not notes.all[i].open] [
+                toast.hide []
+                = open_note i
+            ]
+        ]
+    ]
+    = 0
+]
+# The open note with this number, from 1. 9 is the last one.
+fn open_number [int k] int [
+    int found = -1
+    int i = 0
+    while [i lt notes.count and k gt 0] [
+        if [notes.all[i].open] [
+            found = i
+            k = k sub 1
+        ]
+        i = i add 1
+    ]
+    if [found lt 0 or [k gt 0 and k lt 500] or found eq notes.cur] [ = 0 ]
+    = open_note found
+]
+fn close_note [int i] int [
+    desk.leave_past false
+    bool empty = notes.is_empty i
+    str id = text.own notes.all[i].id
+    int next = next_open i, false
+    str next_id = null
+    notes.all[i].open = false
+    notes.touch i
+    if [i eq notes.cur and next lt 0] [
+        # A new note stands after this one.
+        new_note ''
+        if [empty] [ notes.remove [notes.by_id id] ]
+    ] else [ go_from i, next, empty ]
+    if [not empty] [
+        remember_shut id
+        toast.offer [say.w_is_closed []], [say.w_undo []], toast.reopen, 0, id
+    ]
+    sys.free id
+    = 0
+]
+fn remove_note [int i] int [
+    desk.leave_past false
+    bool empty = notes.is_empty i
+    str id = text.own notes.all[i].id
+    int next = next_open i, true
+    notes.all[i].open = false
+    notes.all[i].gone = text.now []
+    notes.touch i
+    if [i eq notes.cur and next lt 0] [
+        new_note ''
+        if [empty] [ notes.remove [notes.by_id id] ]
+    ] else [ go_from i, next, empty ]
+    if [not empty] [
+        remember_shut id
+        toast.offer [say.w_removed []], [say.w_undo []], toast.reopen, 0, id
+    ]
+    sys.free id
+    = 0
+]
+fn copy_words [str s] int [
+    if [stage_set_clipboard s] [ toast.tell [say.w_copied []] ] else [ toast.tell [say.w_cannot_copy []] ]
+    sys.free s
+    = 0
+]
+
+# ---- Files ----------------------------------------------------------------
+
+pub fn open_file [str file] int [
+    str low = text.small file
+    bool md = text.ends low, '.md' or text.ends low, '.markdown'
+    if [not md and not text.ends low, '.txt'] [
+        # Without a known ending it may still be text, but not when it is huge.
+        = toast.tell [say.w_bad_file []]
+    ]
+    ptr text.Text raw = run.read_file file
+    if [not raw] [ = toast.tell [say.w_bad_file []] ]
+    str s = text.decode raw
+    int stamp = text.stamp_of raw
+    text.free raw
+    if [not s] [ = toast.tell [say.w_bad_file []] ]
+    file = text.own file
+    int i = note_of_file file
+    int done = 0
+    if [i lt 0] [ done = open_new file, s, md, stamp ]
+    else [
+        open_note i
+        if [stamp ne notes.all[i].stamp] [ done = take_in s, md, stamp ]
+    ]
+    sys.free s
+    sys.free file
+    = done
+]
+fn note_of_file [str file] int [
+    int i = 0
+    while [i lt notes.count] [
+        if [notes.all[i].file and notes.all[i].gone eq 0] [ if [str.eq notes.all[i].file, file] [ = i ] ]
+        i = i add 1
+    ]
+    = -1
+]
+fn form_of [str s, bool md] str [
+    mark.joined = true
+    str form = null
+    if [md] [ form = mark.from_markdown s ] else [ form = mark.from_text s ]
+    mark.joined = false
+    = form
+]
+# Can Stub write the file back as it is? Then Ctrl S may do it.
+fn stays_same [str s, str form, bool md] bool [
+    desk.leave_past false
+    doc.read form
+    str out = keep.merge s, md
+    if [not out] [ = false ]
+    bool same = str.eq out, s
+    sys.free out
+    = same
+]
+fn open_new [str file, str s, bool md, int stamp] int [
+    str form = form_of s, md
+    bool same = stays_same s, form, md
+    if [not same and not str.starts form, '1'] [
+        str name = save.base_of file
+        int i = str.len name
+        while [i gt 0 and [text.byte name, i] ne 46] [ i = i sub 1 ]
+        if [i gt 0] [ name = text.part name, 0, i ]
+        str more = str.concat [text.join [text.join '1', name], '\n'], form
+        sys.free form
+        form = more
+    ]
+    new_note form
+    sys.free form
+    if [same] [
+        notes.set_file notes.cur, file
+        notes.all[notes.cur].stamp = stamp
+        edit.save_at = kit.now
+    ]
+    = 0
+]
+# Another program wrote the file of this note. What it says now is the newest
+# step, and what was here is in the past.
+fn take_in [str s, bool md, int stamp] int [
+    int n = notes.cur
+    notes.all[n].stamp = stamp
+    notes.all[n].trouble = 0
+    notes.touch n
+    edit.save_at = kit.now
+    page.extra = 0.0
+    str form = form_of s, md
+    if [not str.eq form, notes.all[n].now] [
+        notes.go_on n
+        notes.add_step n, form, [text.now []], [0 sub 1], 0, false
+        edit.show_current []
+        edit.changed []
+        toast.offer [say.w_taken_in [save.base_of notes.all[n].file]], [say.w_undo []], toast.take_back, 0, null
+    ]
+    sys.free form
+    kit.dirty = true
+    = 0
+]
+# Which bytes the file has now, or 0.
+fn stamp_now [str file] int [
+    ptr text.Text raw = run.read_file file
+    if [not raw] [ = 0 ]
+    int stamp = text.stamp_of raw
+    text.free raw
+    = stamp
+]
+fn take_picture [str file] int [
+    if [not [behind.take file]] [
+        if [run.has 'ffmpeg' or run.has 'magick' or run.has 'gdk-pixbuf-thumbnailer'] [ = toast.tell [say.w_bad_picture []] ]
+        = toast.tell [say.w_no_reader []]
+    ]
+    notes.behind = 2
+    notes.changed_own []
+    edit.save_at = kit.now
+    kit.dirty = true
+    = 0
+]
+fn saved_there [str file] int [
+    int i = notes.cur
+    notes.set_file i, file
+    file = notes.all[i].file
+    notes.all[i].stamp = stamp_now file
+    notes.all[i].trouble = 0
+    notes.touch i
+    edit.save_at = kit.now
+    = toast.tell [say.w_saved_in [save.base_of file]]
+]
+fn save_file [str file, int kind] int [
+    if [save.write file, kind] [
+        # A PDF is a copy. The note stays with the file it has.
+        str has = notes.all[notes.cur].file
+        if [has and kind eq 2] [ if [[save.kind_of has] ne 2] [ = toast.tell [say.w_saved_in [save.base_of file]] ] ]
+        = saved_there file
+    ]
+    = not_saved []
+]
+fn not_saved [] int [
+    if [notes.all[notes.cur].file] [
+        notes.all[notes.cur].trouble = 2
+        notes.touch notes.cur
+        edit.rest []
+        page.scroll_to 0.0, 0
+    ]
+    kit.dirty = true
+    = toast.tell [say.w_not_saved []]
+]
+# Writes only what changed into the file of the note. 2 when that would lose
+# something there.
+fn write_back [str file] int [
+    int a = doc.ap
+    int b = doc.ab
+    int c = doc.cp
+    int d = doc.cb
+    str s = doc.write []
+    int done = save.write_back file
+    edit.show s
+    sys.free s
+    doc.put_caret a, b
+    doc.cp = c
+    doc.cb = d
+    = done
+]
+fn save_kept [str file] int [
+    int done = write_back file
+    if [done eq 1] [ = saved_there file ]
+    if [done eq 0] [ = not_saved [] ]
+    save.open [save.kind_of file]
+    = toast.tell [say.w_would_lose [save.base_of file]]
+]
+# Ctrl S: writes the note to its file again, or asks where.
+fn save_again [] int [
+    str file = notes.all[notes.cur].file
+    if [not file] [ = save.open -1 ]
+    if [not fs.exists file] [
+        notes.all[notes.cur].trouble = 1
+        notes.touch notes.cur
+        toast.hide []
+        edit.rest []
+        page.scroll_to 0.0, 0
+        kit.dirty = true
+        = 0
+    ]
+    int seen = notes.all[notes.cur].stamp
+    if [seen ne 0 and [stamp_now file] ne seen] [
+        # Another program wrote it since.
+        notes.all[notes.cur].trouble = 3
+        notes.touch notes.cur
+        toast.hide []
+        edit.rest []
+        page.scroll_to 0.0, 0
+        kit.dirty = true
+        = 0
+    ]
+    if [[save.kind_of file] eq 2] [ = save_file file, 2 ]
+    = save_kept file
+]
+
+# When the file is not where it was, or the disk is full. It stands on the note.
+fn trouble_words [] str [
+    str name = ''
+    if [notes.all[notes.cur].file] [ name = save.base_of notes.all[notes.cur].file ]
+    if [notes.all[notes.cur].trouble eq 1] [ = say.w_file_moved name ]
+    if [notes.all[notes.cur].trouble eq 3] [ = say.w_file_changed name ]
+    = say.w_file_stuck name
+]
+bool trouble_under = false
+float trouble_text = 0.0
+fn trouble_button [int k] str [
+    bool moved = notes.all[notes.cur].trouble eq 1
+    if [notes.all[notes.cur].trouble eq 3] [
+        if [k eq 0] [ = say.w_take_file [] ]
+        = say.w_replace_file []
+    ]
+    if [k eq 0] [
+        if [moved] [ = say.w_save_again [] ]
+        = say.w_try_again []
+    ]
+    if [moved] [ = say.w_find_it [] ]
+    = say.w_elsewhere []
+]
+fn trouble_high [] float [
+    if [notes.all[notes.cur].trouble eq 0] [ = 0.0 ]
+    float buttons = [kit.button_w [trouble_button 0], 13.0, 12.0] add [kit.button_w [trouble_button 1], 13.0, 12.0] add 8.0
+    float room = page.wide sub 34.0
+    trouble_under = room sub buttons sub 20.0 lt 260.0
+    trouble_text = room
+    if [not trouble_under] [ trouble_text = room sub buttons sub 20.0 ]
+    float h = kit.block_even_h [trouble_words []], 14.0, 400, 21.0, trouble_text
+    if [trouble_under] [ h = h add 48.0 ] else [ h = kit.high h, 36.0 ]
+    = h add 28.0 add 20.0
+]
+fn paint_trouble [] int [
+    if [notes.all[notes.cur].trouble eq 0 or page.past] [ = 0 ]
+    float h = page.extra sub 20.0
+    float y = page.above sub page.extra sub 12.0 sub page.top
+    float a = 1.0
+    if [page.writing] [ a = 0.34 ]
+    a = kit.go 8001, a, 300, kit.ease
+    paint_round page.left, y, page.wide, h, 14.0, kit.s1, [kit.light a]
+    float th = kit.block_even_h [trouble_words []], 14.0, 400, 21.0, trouble_text
+    float ty = y add [[h sub th] div 2.0]
+    if [trouble_under] [ ty = y add 14.0 ]
+    kit.block_even [page.left add 18.0], ty, [trouble_words []], 14.0, 400, 21.0, trouble_text, kit.tx, [kit.light a]
+    if [a lt 0.99] [ = 0 ]
+    float w0 = kit.button_w [trouble_button 0], 13.0, 12.0
+    float w1 = kit.button_w [trouble_button 1], 13.0, 12.0
+    float bx = page.left add page.wide sub 16.0 sub w0 sub w1 sub 8.0
+    float by = y add [[h sub 36.0] div 2.0]
+    if [trouble_under] [
+        bx = page.left add 18.0
+        by = y add h sub 50.0
+    ]
+    kit.button ids.trouble, 0, bx, by, w0, 36.0, [trouble_button 0], 13.0, 0
+    = kit.button ids.trouble, 1, [bx add w0 add 8.0], by, w1, 36.0, [trouble_button 1], 13.0, 1
+]
+
+# ---- Everything it can do -------------------------------------------------
+
+fn open_day [] int [
+    str s = doc.plain false
+    int n = str.len s
+    int k = 0
+    int i = 0
+    while [i lt n] [
+        int c = text.byte s, i
+        if [c ne 10 and [c band 192] ne 128] [ k = k add 1 ]
+        i = i add 1
+    ]
+    windows.note_letters = k
+    sys.free s
+    = frame.open frame.day
+]
+fn open_box [int mode] int [
+    desk.leave_past true
+    over.close_all []
+    if [mode ge 2] [
+        str dir = save.folder []
+        if [mode eq 3] [
+            str pictures = text.join [run.home []], '/Pictures'
+            if [run.is_folder pictures] [ dir = pictures ]
+        ]
+        if [mode ne 4 and mode ne 3 and mode ne 6 and box.folder] [ if [run.is_folder box.folder] [ dir = box.folder ] ]
+        box.folder = text.own dir
+    ]
+    = box.open mode
+]
+# Asks for a file or a folder in the window of the desktop. Where there is none,
+# the box lists them. The modes are those of the box.
+fn ask_file [int mode] int [
+    desk.leave_past true
+    over.close_all []
+    str dir = save.folder []
+    str title = say.w_open_file []
+    str kinds = null
+    str kinds_name = null
+    if [mode eq 3] [
+        str pictures = text.join [run.home []], '/Pictures'
+        if [run.is_folder pictures] [ dir = pictures ]
+        title = say.w_choose_picture []
+        kinds = '*.png *.jpg *.jpeg *.webp'
+        kinds_name = say.w_pictures []
+    ]
+    if [mode eq 2] [
+        kinds = '*.md *.markdown *.txt'
+        kinds_name = say.w_text_files []
+    ]
+    if [mode eq 4 or mode eq 6] [ title = say.w_folder [] ]
+    str parent = ''
+    int id = stage_x11 []
+    if [id ne 0] [ parent = text.join 'x11:', [hex_of [id as int]] ]
+    picker.what = mode
+    picker.note = notes.cur
+    if [not [picker.ask parent, title, dir, [mode eq 4 or mode eq 6], kinds, kinds_name, kit.now]] [ = open_box mode ]
+    = 0
+]
+fn hex_of [int v] str [
+    str s = ''
+    while [v gt 0] [
+        int d = v band 15
+        s = text.join [text.part '0123456789abcdef', d, [d add 1]], s
+        v = v shr 4
+    ]
+    = s
+]
+fn file_asked [] int [
+    int k = picker.step kit.now
+    if [k eq 0 or k eq 2] [ = 0 ]
+    if [k eq 3] [ = open_box picker.what ]
+    kit.dirty = true
+    str file = picker.file
+    if [picker.what eq 2] [
+        if [frame.win ne 0] [
+            close_window []
+            finish_window true
+        ]
+        = open_file file
+    ]
+    if [picker.what eq 3] [ = take_picture file ]
+    hold file
+    if [picker.what eq 4] [ = folder_chosen [] ]
+    if [picker.what eq 6] [ = all_to_folder [] ]
+    if [picker.note ne notes.cur] [ open_note picker.note ]
+    = saved_there held_name
+]
+fn folder_chosen [] int [
+    notes.folder = text.own held_name
+    notes.changed_own []
+    edit.save_at = kit.now
+    kit.dirty = true
+    if [frame.win eq frame.save] [ = 0 ]
+    str typed = text.own save.name[0].words
+    save.open -1
+    field.set save.name, typed
+    sys.free typed
+    = 0
+]
+fn all_to_folder [] int [
+    int n = save.write_all held_name
+    edit.show_current []
+    kit.dirty = true
+    if [n lt 0] [ = toast.tell [say.w_all_stuck []] ]
+    = toast.tell [say.w_all_saved [text.commas n], [box.short_path save.all_folder]]
+]
+fn look_for_updates [] int [
+    if [windows.update_is ne 0] [ = frame.open frame.update ]
+    update_asked = true
+    update.look true
+    windows.look_words = null
+    = toast.tell [say.w_looking []]
+]
+# The things in the box, by the numbers of box.zn.
+fn act [int k] int [
+    = match k [
+        is 0 [ new_note '' ]
+        is 1 [ turn_look [] ]
+        is 7 [ open_save -1 ]
+        is 8 [ ask_file 2 ]
+        is 9 [ copy_words [mark.to_markdown []] ]
+        is 10 [ copy_words [doc.plain false] ]
+        is 11 [ frame.open frame.settings ]
+        is 12 [ remove_note notes.cur ]
+        is 13 [ frame.open frame.trash ]
+        is 14 [ frame.open frame.keys ]
+        is 15 [ look_for_updates [] ]
+        is 16 [ frame.open frame.update ]
+        is 17 [ frame.open frame.save ]
+        is 18 [ ask_file 6 ]
+        else [ change_table [k sub 2] ]
+    ]
+]
+fn change_table [int k] int [
+    edit.change_table k
+    page.lay_out []
+    = to_paper []
+]
+fn open_save [int kind] int [
+    desk.leave_past true
+    = save.open kind
+]
+fn turn_look [] int [
+    if [kit.dark] [ notes.look = 1 ] else [ notes.look = 2 ]
+    notes.changed_own []
+    edit.save_at = kit.now
+    = dress []
+]
+fn restart [] int [
+    if [not [update.put_in_place []]] [
+        windows.update_is = 3
+        = frame.open frame.update
+    ]
+    windows.update_is = 0
+    restarting = true
+    over_now = true
+    = 0
+]
+bool restarting = false
+fn toast_does [] int [
+    int what = toast.does
+    int arg = toast.arg
+    toast.hide []
+    if [what eq toast.reopen] [
+        int i = notes.by_id toast.name
+        if [i ge 0] [ = open_note i ]
+        = 0
+    ]
+    if [what eq toast.take_back] [ = edit.undo -1 ]
+    if [what eq toast.past_back] [
+        if [arg ge notes.all[notes.cur].count] [ arg = notes.all[notes.cur].count sub 1 ]
+        = edit.undo [arg sub notes.all[notes.cur].at]
+    ]
+    = restart []
+]
+
+# After a window is gone. Under 100 it is something in the box.
+int do_open = 100
+int do_go = 101
+int do_new = 102
+int do_replace = 103
+int do_file = 104
+int do_picture = 105
+int do_folder = 106
+int do_found = 107
+int do_save = 108
+int do_hello = 109
+int do_restart = 110
+int do_all = 111
+str held_name = null
+int held_from = 0
+int held_to = 0
+fn after_window [] int [
+    int k = frame.then_do
+    int arg = frame.then_arg
+    frame.then_do = 0
+    to_paper []
+    box.close []
+    if [k eq 0] [ = 0 ]
+    if [k lt 100] [ = act [k sub 1] ]
+    if [k eq do_open] [ = open_note arg ]
+    if [k eq do_go] [
+        doc.put_caret arg, held_to
+        doc.ap = arg
+        doc.ab = held_from
+        over.hushed = true
+        edit.rest []
+        = page.go_to arg, 0
+    ]
+    if [k eq do_new] [
+        str form = text.join [text.join '1', held_name], '\np\n'
+        new_note form
+        = doc.put_caret 1, 0
+    ]
+    if [k eq do_replace] [
+        int n = box.replace_now []
+        = toast.offer [say.w_replaced [text.commas n]], [say.w_undo []], toast.take_back, 0, null
+    ]
+    if [k eq do_file] [ = open_file held_name ]
+    if [k eq do_picture] [
+        take_picture held_name
+        = 0
+    ]
+    if [k eq do_folder] [ = folder_chosen [] ]
+    if [k eq do_found] [ = saved_there held_name ]
+    if [k eq do_all] [ = all_to_folder [] ]
+    if [k eq do_save] [ = save_file held_name, save.kind ]
+    if [k eq do_hello] [
+        notes.met = true
+        notes.changed_own []
+        edit.save_at = kit.now
+        = 0
+    ]
+    = restart []
+]
+fn hold [str s] int [
+    str next = text.own s
+    if [held_name] [ sys.free held_name ]
+    held_name = next
+    = 0
+]
+fn close_window [] int [
+    if [frame.win eq frame.hello] [ = frame.close do_hello, 0 ]
+    = frame.close 0, 0
+]
+fn choose_row [int i] int [
+    if [i lt 0 or i ge box.count] [ = 0 ]
+    int does = box.rows[i].does
+    int arg = box.rows[i].arg
+    str name = box.rows[i].name
+    if [does eq box.open_note] [ = frame.close do_open, arg ]
+    if [does eq box.go_there] [
+        box.remember []
+        held_from = page.found[arg].from
+        held_to = page.found[arg].to
+        = frame.close do_go, page.found[arg].i
+    ]
+    if [does eq box.do_this] [ = frame.close [arg add 1], 0 ]
+    if [does eq box.replace] [ = box.start_replace [] ]
+    if [does eq box.replace_all] [ = frame.close do_replace, 0 ]
+    if [does eq box.open_folder] [ = box.go_into name ]
+    hold name
+    if [does eq box.new_named] [ = frame.close do_new, 0 ]
+    if [does eq box.use_folder and box.mode eq 6] [ = frame.close do_all, 0 ]
+    if [does eq box.use_folder] [ = frame.close do_folder, 0 ]
+    if [box.mode eq 3] [ = frame.close do_picture, 0 ]
+    if [box.mode eq 5] [ = frame.close do_found, 0 ]
+    = frame.close do_file, 0
+]
+fn save_now [] int [
+    hold [save.file_path []]
+    = frame.close do_save, 0
+]
+fn set_choice [int arg] int [
+    int group = arg div 4
+    int k = arg mod 4
+    if [group eq 0] [ notes.lang = k ]
+    if [group eq 1] [ notes.look = k ]
+    if [group eq 2] [ notes.letters = k ]
+    if [group eq 3] [ notes.size = k ]
+    notes.changed_own []
+    edit.save_at = kit.now
+    = dress []
+]
+fn turn_switch [int k] int [
+    if [k eq 0] [ notes.fade = not notes.fade ]
+    if [k eq 1] [
+        if [not notes.spell and not [spell.can []]] [ = toast.tell [say.w_no_words []] ]
+        notes.spell = not notes.spell
+    ]
+    if [k eq 2] [
+        notes.start = not notes.start
+        run.autostart notes.start
+    ]
+    if [k eq 3] [ notes.updates = not notes.updates ]
+    notes.changed_own []
+    edit.save_at = kit.now
+    = dress []
+]
+fn reset [] int [
+    notes.look = 0
+    notes.pencil = 0
+    notes.letters = 0
+    notes.size = 1
+    notes.fade = true
+    notes.spell = false
+    if [notes.start] [ run.autostart false ]
+    notes.start = false
+    notes.updates = true
+    notes.behind = 0
+    notes.forget_known []
+    edit.save_at = kit.now
+    frame.scroll = 0.0
+    = dress []
+]
+fn delete_for_good [int arg] int [
+    if [not [frame.ask_sure ids.forever, arg]] [ = 0 ]
+    if [arg ge 0] [ notes.remove arg ]
+    else [
+        int i = notes.count sub 1
+        while [i ge 0] [
+            if [notes.all[i].gone ne 0] [ notes.remove i ]
+            i = i sub 1
+        ]
+    ]
+    edit.save_at = kit.now
+    kit.dirty = true
+    = 0
+]
+
+# ---- Links and spelling ---------------------------------------------------
+
+# The heading that #its-name means, or -1.
+fn heading_named [str name] int [
+    ptr text.Text t = text.new []
+    int i = 0
+    int at = -1
+    while [i lt doc.count and at lt 0] [
+        if [doc.is_head doc.list[i].kind] [
+            str s = text.small [text.trim [doc.all_of i]]
+            int n = str.len s
+            int k = 0
+            text.clear t
+            while [k lt n] [
+                int c = text.byte s, k
+                if [c eq 32] [ text.put t, 45 ]
+                if [c eq 45 or c eq 95 or c ge 128 or [c ge 48 and c le 57] or [c ge 97 and c le 122]] [ text.put t, c ]
+                k = k add 1
+            ]
+            if [str.eq [text.peek t], name] [ at = i ]
+        ]
+        i = i add 1
+    ]
+    text.free t
+    = at
+]
+# The file that a link beside the file of this note means. The caller frees it.
+fn beside [str url] str [
+    str file = notes.all[notes.cur].file
+    if [not file and not str.starts url, '/'] [ = null ]
+    int end = 0
+    while [[text.byte url, end] ne 0 and [text.byte url, end] ne 35 and [text.byte url, end] ne 63] [ end = end add 1 ]
+    str dir = '/'
+    if [not str.starts url, '/'] [ dir = path.dirname file ]
+    ptr text.Text t = text.new []
+    text.add t, dir
+    int i = 0
+    while [i lt end] [
+        int to = i
+        while [to lt end and [text.byte url, to] ne 47] [ to = to add 1 ]
+        str part = text.part url, i, to
+        i = to add 1
+        if [str.eq part, '' or str.eq part, '.'] [ continue ]
+        if [str.eq part, '..'] [
+            int n = t[0].n
+            while [n gt 1 and [text.byte [text.peek t], [n sub 1]] ne 47] [ n = n sub 1 ]
+            if [n gt 1] [ n = n sub 1 ]
+            str less = text.own [text.part [text.peek t], 0, n]
+            text.clear t
+            text.add t, less
+            sys.free less
+            continue
+        ]
+        if [not text.ends [text.peek t], '/'] [ text.put t, 47 ]
+        int k = 0
+        while [k lt str.len part] [
+            int c = text.byte part, k
+            if [c eq 37 and [text.byte part, [k add 1]] eq 50 and [text.byte part, [k add 2]] eq 48] [
+                c = 32
+                k = k add 2
+            ]
+            text.put t, c
+            k = k add 1
+        ]
+    ]
+    str s = text.take t
+    text.free t
+    = s
+]
+fn follow_link [str url] int [
+    str low = text.small url
+    if [str.starts low, 'http://' or str.starts low, 'https://' or str.starts low, 'mailto:'] [ = [stage_open_link url] as int ]
+    if [str.starts low, '#'] [
+        int i = heading_named [text.part low, 1, [str.len low]]
+        if [i ge 0] [ = page.go_to i, 1 ]
+        = toast.tell [say.w_not_there url]
+    ]
+    str file = beside url
+    if [file] [
+        if [fs.exists file] [
+            open_file file
+            sys.free file
+            = 0
+        ]
+        # Not there. It is no place on the web for that.
+        sys.free file
+        = toast.tell [say.w_not_there url]
+    ]
+    str web = mark.good_url url
+    if [web] [ = [stage_open_link web] as int ]
+    = toast.tell [say.w_not_there url]
+]
+fn put_link [] int [
+    str words = text.trim over.address[0].words
+    if [[str.len words] eq 0 and not over.link_new] [
+        edit.unlink over.link_i, over.link_from
+        over.close_link []
+        = to_paper []
+    ]
+    str url = mark.good_url words
+    # A place beside the file stays one.
+    str was = ''
+    if [not over.link_new] [ was = doc.url [doc.list[over.link_i].data[over.link_from] shr doc.link_shift] ]
+    if [str.eq words, was or str.starts words, './' or str.starts words, '../' or str.starts words, '#'] [ url = words ]
+    if [not url] [
+        over.link_bad = true
+        field.select_all over.address
+        = toast.tell [say.w_bad_link []]
+    ]
+    toast.hide []
+    int to = over.link_to
+    int i = over.link_i
+    edit.link_range i, over.link_from, to, url
+    over.close_link []
+    doc.put_caret i, to
+    = to_paper []
+]
+fn cut_link [] int [
+    edit.unlink over.link_i, over.link_from
+    over.close_link []
+    = to_paper []
+]
+fn choose_fix [int k] int [
+    int w = over.fix
+    if [w lt 0 or w ge page.wrong_count] [ = over.close_fix [] ]
+    int i = page.wrong[w].i
+    int from = page.wrong[w].from
+    int to = page.wrong[w].to
+    over.close_fix []
+    if [k ge spell.better_count] [
+        notes.add_known [text.small [doc.words_of i, from, to]]
+        edit.save_at = kit.now
+        page.wrong_count = 0
+        edit.spell_at = kit.now
+        = doc.put_caret i, to
+    ]
+    int look = doc.list[i].data[from] band 2147483392
+    doc.cut i, from, to
+    int n = doc.put i, from, [spell.better k], look
+    doc.put_caret i, [from add n]
+    edit.keep false
+    edit.words = doc.words []
+    = 0
+]
+
+# ---- Pressed --------------------------------------------------------------
+
+fn press [int what, int arg] int [
+    if [what eq ids.tab] [
+        if [arg ne notes.cur] [ = open_note arg ]
+        = to_paper []
+    ]
+    if [what eq ids.tab_shut] [ = close_note arg ]
+    if [what eq ids.all] [ = bar.open 1 ]
+    if [what eq ids.all_row] [
+        bar.close []
+        = open_note arg
+    ]
+    if [what eq ids.all_shut] [ = close_note arg ]
+    if [what eq ids.add] [ = new_note '' ]
+    if [what eq ids.find] [ = open_box 0 ]
+    if [what eq ids.more] [ = bar.open 2 ]
+    if [what eq ids.more_row] [
+        int k = bar.menu_row arg
+        bar.close []
+        = match k [
+            is 0 [ act 16 ]
+            is 1 [ act 7 ]
+            is 2 [ act 9 ]
+            is 3 [ act 10 ]
+            is 4 [ act 12 ]
+            is 5 [ act 13 ]
+            is 6 [ act 14 ]
+            else [ act 11 ]
+        ]
+    ]
+    if [what eq ids.window] [
+        if [arg eq 0] [ = stage_minimize [] ]
+        if [arg eq 1] [ = stage_maximize [not stage_maximized []] ]
+        over_now = true
+        = 0
+    ]
+    if [what eq ids.outline] [ = page.go_to [bar.head arg], 1 ]
+    if [what eq ids.bubble] [
+        if [arg eq 5] [ = over.ask_link [] ]
+        if [arg eq 6] [ edit.turn doc.h2 ]
+        if [arg eq 7] [ edit.turn doc.todo ]
+        if [arg lt 5] [ edit.toggle [doc.bold shl arg] ]
+        page.lay_out []
+        = 0
+    ]
+    if [what eq ids.link_go] [
+        str url = doc.url [doc.list[over.link_i].data[over.link_from] shr doc.link_shift]
+        over.close_link []
+        = follow_link url
+    ]
+    if [what eq ids.link_do] [
+        if [arg eq 0] [
+            doc.put_caret over.link_i, over.link_to
+            = over.ask_link []
+        ]
+        if [arg eq 1] [ = cut_link [] ]
+        = put_link []
+    ]
+    if [what eq ids.grid] [ = change_table arg ]
+    if [what eq ids.slash] [
+        edit.pick_slash arg
+        = page.reveal_caret []
+    ]
+    if [what eq ids.fix] [ = choose_fix arg ]
+    if [what eq ids.then_now] [ = desk.leave_past true ]
+    if [what eq ids.then_use] [ = desk.use_past [] ]
+    if [what eq ids.count or what eq ids.pencil] [ = open_day [] ]
+    if [what eq ids.gone] [
+        desk.bring_back arg
+        = to_paper []
+    ]
+    if [what eq ids.trouble] [
+        bool moved = notes.all[notes.cur].trouble eq 1
+        str file = notes.all[notes.cur].file
+        if [notes.all[notes.cur].trouble eq 3] [
+            if [arg eq 0 and [save.kind_of file] ne 2] [ = open_file file ]
+            if [[save.kind_of file] ne 2 and fs.exists file] [ if [[write_back file] eq 1] [ = saved_there file ] ]
+            = save_file file, [save.kind_of file]
+        ]
+        if [arg eq 0] [
+            if [moved or [save.kind_of file] eq 2] [ = save_file file, [save.kind_of file] ]
+            = save_kept file
+        ]
+        if [moved] [ = ask_file 5 ]
+        = open_save -1
+    ]
+    if [what eq ids.toast] [ = toast_does [] ]
+    if [what eq ids.veil or what eq ids.close] [ = close_window [] ]
+    if [what eq ids.row] [ = choose_row arg ]
+    if [what eq ids.cup] [
+        notes.pencil = arg
+        notes.changed_own []
+        edit.save_at = kit.now
+        = dress []
+    ]
+    if [what eq ids.choice] [ = set_choice arg ]
+    if [what eq ids.behind] [
+        # The first time there is nothing to show yet, so it asks at once.
+        if [arg eq 3 or [arg eq 2 and [not behind.has_picture [] or notes.behind eq 2]]] [ = ask_file 3 ]
+        notes.behind = arg
+        notes.changed_own []
+        edit.save_at = kit.now
+        kit.dirty = true
+        = 0
+    ]
+    if [what eq ids.turn] [ = turn_switch arg ]
+    if [what eq ids.act] [
+        if [arg eq 0] [ = frame.close 16, 0 ]
+        if [frame.ask_sure ids.act, 1] [ reset [] ]
+        = 0
+    ]
+    if [what eq ids.ending] [
+        save.kind = arg
+        kit.dirty = true
+        = 0
+    ]
+    if [what eq ids.place] [
+        = ask_file 4
+    ]
+    if [what eq ids.part] [
+        windows.part = arg
+        frame.scroll = 0.0
+        kit.dirty = true
+        = 0
+    ]
+    if [what eq ids.save_go and arg eq 1] [ = close_window [] ]
+    if [what eq ids.save_go] [ = save_now [] ]
+    if [what eq ids.bring] [ = frame.close do_open, arg ]
+    if [what eq ids.forever] [ = delete_for_good arg ]
+    if [what eq ids.update] [
+        if [arg eq 0] [ = close_window [] ]
+        if [arg eq 2] [ = frame.close do_restart, 0 ]
+        if [not [update.can []]] [
+            stage_open_link update.page_url
+            = close_window []
+        ]
+        = update.fetch []
+    ]
+    if [what eq ids.begin] [ = close_window [] ]
+    if [what eq ids.hello_name] [ = windows.write_name [] ]
+    = 0
+]
+
+# ---- The mouse ------------------------------------------------------------
+
+float seen_x = 0.0
+float seen_y = 0.0
+bool in_paper = false
+bool by_words = false
+int word_a = 0
+int word_z = 0
+int word_i = 0
+fn point [] int [
+    float x = stage_x []
+    float y = stage_y []
+    if [[kit.abs [x sub seen_x]] add [kit.abs [y sub seen_y]] gt 2.0] [ edit.rest [] ]
+    seen_x = x
+    seen_y = y
+    if [kit.point x, y, true] [ kit.dirty = true ]
+    if [kit.hot_what eq ids.paper] [ point_paper [] ]
+    else [ if [page.hover_link ne 0] [
+        page.hover_link = 0
+        kit.dirty = true
+    ] ]
+    if [frame.win eq frame.box] [ box.point [] ]
+    = hold_window []
+]
+# Which part of the window a press would pull at.
+fn hold_window [] int [
+    if [stage_maximized [] or kit.down_what ne 0] [
+        if [kit.hot_what eq ids.bar and kit.down_what eq 0] [ = stage_handle 1 ]
+        = stage_handle 0
+    ]
+    float w = [stage_w []] add 0.0
+    float h = [stage_h []] add 0.0
+    bool l = kit.mx lt 5.0
+    bool r = kit.mx ge w sub 5.0
+    bool t = kit.my lt 5.0
+    bool b = kit.my ge h sub 5.0
+    # A round corner is held from a little further in.
+    if [l or r] [
+        t = kit.my lt 16.0
+        b = kit.my ge h sub 16.0
+    ] else [ if [t or b] [
+        l = kit.mx lt 16.0
+        r = kit.mx ge w sub 16.0
+    ] ]
+    int kind = 0
+    if [kit.hot_what eq ids.bar] [ kind = 1 ]
+    if [t] [ kind = 3 ]
+    if [b] [ kind = 7 ]
+    if [r] [
+        kind = 5
+        if [t] [ kind = 4 ]
+        if [b] [ kind = 6 ]
+    ]
+    if [l] [
+        kind = 9
+        if [t] [ kind = 2 ]
+        if [b] [ kind = 8 ]
+    ]
+    = stage_handle kind
+]
+fn over_box [int i] bool [
+    if [doc.list[i].kind ne doc.todo] [ = false ]
+    float x = kit.mx sub doc.list[i].x
+    float y = kit.my add page.top sub doc.list[i].y
+    = x ge 0.0 and x lt page.em mul 1.95 and y ge 0.0 and y lt page.em mul 1.7
+]
+fn point_paper [] int [
+    if [doc.count eq 0 or page.past] [ = 0 ]
+    page.hit kit.mx, kit.my
+    int link = 0
+    if [page.on_letters page.hit_i, page.hit_b, kit.mx, kit.my] [ link = link_under page.hit_i, page.hit_b ]
+    if [link ne page.hover_link or [link ne 0 and page.hover_i ne page.hit_i]] [
+        page.hover_link = link
+        page.hover_i = page.hit_i
+        kit.dirty = true
+    ]
+    if [kit.down_what ne 0] [ = 0 ]
+    if [link ne 0 or over_box page.hit_i] [ stage_cursor cursor_hand ]
+    = 0
+]
+fn link_under [int i, int b] int [
+    if [b lt doc.list[i].n] [ if [[doc.list[i].data[b] shr doc.link_shift] ne 0] [ = doc.list[i].data[b] shr doc.link_shift ] ]
+    if [b gt 0] [ = doc.list[i].data[b sub 1] shr doc.link_shift ]
+    = 0
+]
+# What is open and small goes when something else is pressed.
+fn press_beside [int what] int [
+    bool panel = what eq ids.panel
+    if [bar.menu ne 0 and not panel and what ne ids.more_row and what ne ids.all_row and what ne ids.all_shut and what ne ids.more and what ne ids.all] [ bar.close [] ]
+    if [over.link ne 0 and not panel and what ne ids.link_go and what ne ids.link_do and what ne ids.link_input] [
+        over.close_link []
+        to_paper []
+    ]
+    if [over.fix ge 0 and not panel and what ne ids.fix] [ over.close_fix [] ]
+    if [edit.slash and not panel and what ne ids.slash] [ edit.close_slash [] ]
+    = 0
+]
+fn press_paper [] int [
+    to_paper []
+    over.hushed = false
+    if [doc.count eq 0] [ = 0 ]
+    page.hit kit.mx, kit.my
+    int i = page.hit_i
+    int b = page.hit_b
+    int clicks = stage_clicks []
+    int last = doc.count sub 1
+    if [kit.my add page.top gt doc.list[last].y add doc.list[last].h and doc.list[last].kind gt doc.h3 and clicks eq 1 and not stage_shift []] [
+        # Under a list, a table or a break writing goes on in a line of its own.
+        doc.insert_para doc.count, doc.p
+        = doc.put_caret [doc.count sub 1], 0
+    ]
+    if [over_box i and clicks lt 2 and not stage_shift []] [ = 0 ]
+    page.goal = -1.0
+    in_paper = true
+    by_words = false
+    if [doc.list[i].kind eq doc.hr] [
+        doc.put_caret i, 0
+        = edit.stir []
+    ]
+    if [clicks ge 3] [
+        in_paper = false
+        doc.ap = i
+        doc.ab = 0
+        doc.cp = i
+        doc.cb = doc.list[i].n
+        over.pressing = true
+        = edit.stir []
+    ]
+    if [clicks eq 2] [
+        page.word_at i, b
+        by_words = true
+        word_i = i
+        word_a = page.word_from
+        word_z = page.word_to
+        doc.ap = i
+        doc.ab = word_a
+        doc.cp = i
+        doc.cb = word_z
+        over.pressing = true
+        = edit.stir []
+    ]
+    if [stage_shift []] [
+        doc.cp = i
+        doc.cb = b
+    ] else [ doc.put_caret i, b ]
+    over.pressing = true
+    = edit.stir []
+]
+fn drag_paper [] int [
+    page.hit kit.mx, kit.my
+    int i = page.hit_i
+    int b = page.hit_b
+    if [by_words] [
+        page.word_at i, b
+        bool before = i lt word_i or [i eq word_i and b lt word_a]
+        doc.ap = word_i
+        doc.cp = i
+        if [before] [
+            doc.ab = word_z
+            doc.cb = page.word_from
+        ] else [
+            doc.ab = word_a
+            doc.cb = page.word_to
+            if [i eq word_i and doc.cb lt word_z] [ doc.cb = word_z ]
+        ]
+    ] else [
+        doc.cp = i
+        doc.cb = b
+    ]
+    kit.dirty = true
+    = 0
+]
+# While the mouse is held above or below the text, it comes along.
+fn pull_page [] int [
+    if [not in_paper] [ = 0 ]
+    float h = [stage_h []] add 0.0
+    float by = 0.0
+    if [kit.my lt 40.0] [ by = [kit.my sub 40.0] mul 0.3 ]
+    if [kit.my gt h sub 40.0] [ by = [kit.my sub h add 40.0] mul 0.3 ]
+    if [by eq 0.0] [ = 0 ]
+    float was = page.top
+    page.scroll_by by, 0
+    if [page.top ne was] [
+        drag_paper []
+        kit.moving = true
+    ]
+    = 0
+]
+ptr field.Field pressed = null
+fn field_of [int what] ptr field.Field [
+    if [what eq ids.ask] [ = box.ask ]
+    if [what eq ids.name_input] [ = save.name ]
+    if [what eq ids.link_input] [ = over.address ]
+    = null
+]
+fn mouse_down [] int [
+    point []
+    edit.rest []
+    int what = kit.hot_what
+    int arg = kit.hot_arg
+    int button = stage_button []
+    if [frame.leaving []] [ = 0 ]
+    press_beside what
+    if [button eq 2] [
+        if [what eq ids.tab] [ close_note arg ]
+        = 0
+    ]
+    if [button eq 3] [
+        if [what ne ids.paper or page.past] [ = 0 ]
+        page.hit kit.mx, kit.my
+        int k = over.wrong_at page.hit_i, page.hit_b
+        if [k ge 0] [
+            doc.put_caret page.hit_i, page.hit_b
+            over.open_fix k
+        ]
+        = 0
+    ]
+    if [button ne 1] [ = 0 ]
+    kit.down_what = what
+    kit.down_arg = arg
+    kit.focus_seen = false
+    kit.dirty = true
+    stage_capture true
+    pressed = field_of what
+    if [pressed] [
+        kit.focus what, arg, [what eq ids.name_input]
+        = field.press pressed, kit.mx, [stage_clicks []], false
+    ]
+    if [what eq ids.pencil] [ = desk.grab [] ]
+    if [what eq ids.paper and not page.past] [ = press_paper [] ]
+    = 0
+]
+fn mouse_move [] int [
+    point []
+    if [desk.drag []] [ = 0 ]
+    if [pressed] [ = field.press pressed, kit.mx, 1, true ]
+    if [in_paper] [ = drag_paper [] ]
+    = 0
+]
+fn mouse_up [] int [
+    int what = kit.down_what
+    int arg = kit.down_arg
+    kit.down_what = 0
+    stage_capture false
+    pressed = null
+    kit.dirty = true
+    bool wrote = in_paper
+    in_paper = false
+    over.pressing = false
+    point []
+    if [stage_button [] ne 1] [ = 0 ]
+    if [what eq ids.pencil] [
+        if [desk.let_go []] [ open_day [] ]
+        = 0
+    ]
+    if [what eq 0 or what ne kit.hot_what or arg ne kit.hot_arg or frame.leaving []] [ = 0 ]
+    if [what ne ids.paper] [ = press what, arg ]
+    if [page.past or doc.selected []] [ = 0 ]
+    page.hit kit.mx, kit.my
+    int i = page.hit_i
+    if [over_box i] [
+        doc.list[i].done = not doc.list[i].done
+        = edit.keep false
+    ]
+    if [not wrote or not [page.on_letters i, page.hit_b, kit.mx, kit.my]] [ = 0 ]
+    int link = link_under i, page.hit_b
+    if [link eq 0] [ = 0 ]
+    if [stage_ctrl []] [ = follow_link [doc.url link] ]
+    int b = page.hit_b
+    int its = 0
+    if [b lt doc.list[i].n] [ its = doc.list[i].data[b] shr doc.link_shift ]
+    if [its eq 0] [ b = b sub 1 ]
+    = over.show_link i, b
+]
+fn wheel [] int [
+    edit.rest []
+    float x = 0.0 sub [stage_wheel_x []]
+    float y = 0.0 sub [stage_wheel_y []]
+    kit.dirty = true
+    if [frame.win ne 0] [
+        frame.scroll = frame.scroll add [y mul 90.0]
+        = 0
+    ]
+    if [bar.menu eq 1 and [kit.hot_what eq ids.all_row or kit.hot_what eq ids.all_shut or kit.hot_what eq ids.panel]] [
+        bar.all_scroll = bar.all_scroll add [y mul 60.0]
+        = 0
+    ]
+    if [over.wheel_slash [y mul 60.0]] [ = 0 ]
+    if [bar.over_tabs []] [ = bar.wheel [[x add y] mul 90.0] ]
+    if [bar.wheel_outline [y mul 60.0]] [ = 0 ]
+    over.close_fix []
+    # A wheel goes in steps, a hand on a pad does not.
+    int ms = 0
+    if [[kit.abs [y sub [kit.whole y]]] lt 0.01] [ ms = 160 ]
+    = page.scroll_by [y mul 100.0], ms
+]
+int dragged_at = 0
+fn window_dragged [] int [
+    # Two presses on the bar make the window large, or small again.
+    if [kit.hot_what eq ids.bar and dragged_at ne 0 and kit.now sub dragged_at lt 400] [
+        dragged_at = 0
+        = stage_maximize [not stage_maximized []]
+    ]
+    dragged_at = kit.now
+    press_beside 0
+    = 0
+]
+
+# ---- Keys -----------------------------------------------------------------
+
+int esc = 27
+int tab = 9
+int enter = 13
+int up = 1073741906
+int down = 1073741905
+# After Escape the Tab key goes through the buttons and does not write.
+bool let_go = false
+
+fn walk_or_press [int code, bool shift] bool [
+    if [code eq tab] [
+        int way = 1
+        if [shift] [ way = -1 ]
+        kit.walk way
+        kit.focus_seen = true
+        = true
+    ]
+    if [code ne enter and code ne 32 and code ne 1073741912] [ = false ]
+    if [kit.focus_what eq 0 or kit.focus_what eq ids.paper or kit.focus_what eq ids.ask] [ = false ]
+    if [field_of kit.focus_what] [ = false ]
+    press kit.focus_what, kit.focus_arg
+    = true
+]
+fn window_key [int code, bool ctrl, bool shift] int [
+    if [code eq esc] [ = close_window [] ]
+    bool ask = kit.focus_what eq ids.ask
+    if [frame.win eq frame.box] [
+        if [ctrl and [code eq 107 or code eq 102]] [
+            kit.focus ids.ask, 0, false
+            field.select_all box.ask
+            if [box.mode ne 0] [ = 0 ]
+            box.inside = [code eq 102] as int
+            = box.draw []
+        ]
+        if [code eq down and box.count gt 0] [ = box.choose [[box.pick add 1] mod box.count] ]
+        if [code eq up and box.count gt 0] [ = box.choose [[box.pick add box.count sub 1] mod box.count] ]
+        if [code eq enter or code eq 1073741912] [ = choose_row box.pick ]
+        if [code eq 8 and ask] [ if [box.step_back []] [ = 0 ] ]
+        # There is only one place for the keys here.
+        if [code eq tab] [ = 0 ]
+    ]
+    ptr field.Field f = field_of kit.focus_what
+    if [f] [
+        if [field.key f, code, ctrl, shift] [
+            if [field.changed and ask] [
+                if [box.mode ne 1] [ box.pick = 0 ]
+                box.draw []
+            ]
+            = 0
+        ]
+        if [frame.win eq frame.save and [code eq enter or code eq 1073741912]] [ = save_now [] ]
+    ]
+    if [walk_or_press code, shift] [
+        # What Tab reached is brought into sight.
+        if [code eq tab and frame.win ne 0 and frame.tall gt frame.shown] [ show_focus [] ]
+        = 0
+    ]
+    if [code eq down] [ frame.scroll = frame.scroll add 60.0 ]
+    if [code eq up] [ frame.scroll = frame.scroll sub 60.0 ]
+    if [code eq 1073741902] [ frame.scroll = frame.scroll add 400.0 ]
+    if [code eq 1073741899] [ frame.scroll = frame.scroll sub 400.0 ]
+    if [frame.win eq frame.hello and code eq enter] [ = close_window [] ]
+    kit.dirty = true
+    = 0
+]
+# Things out of sight have no place, so the window is moved bit by bit.
+fn show_focus [] int [
+    if [not [kit.where kit.focus_what, kit.focus_arg]] [ = 0 ]
+    if [kit.found.h ge 30.0] [ = 0 ]
+    if [kit.found.y ge frame.y add [frame.shown div 2.0]] [ frame.scroll = frame.scroll add 160.0 ]
+    else [ frame.scroll = frame.scroll sub 160.0 ]
+    kit.dirty = true
+    = 0
+]
+fn menu_key [int code] bool [
+    if [bar.menu eq 0] [ = false ]
+    if [code eq esc] [ = [bar.close []] eq 0 ]
+    if [code eq down or code eq up] [
+        if [bar.row_count lt 1] [ = true ]
+        if [code eq down] [ bar.menu_pick = [bar.menu_pick add 1] mod bar.row_count ]
+        else [
+            if [bar.menu_pick lt 1] [ bar.menu_pick = bar.row_count ]
+            bar.menu_pick = bar.menu_pick sub 1
+        ]
+        if [bar.menu eq 1] [ bar.all_scroll = kit.between bar.all_scroll, [bar.menu_pick mul 40.0 sub 400.0], [bar.menu_pick mul 40.0] ]
+        kit.dirty = true
+        = true
+    ]
+    if [[code eq enter or code eq 32] and bar.menu_pick ge 0] [
+        if [bar.menu eq 2] [ = [press ids.more_row, bar.menu_pick] eq 0 or true ]
+        int k = 0
+        int i = 0
+        while [i lt notes.count] [
+            if [notes.all[i].open] [
+                if [k eq bar.menu_pick] [ break ]
+                k = k add 1
+            ]
+            i = i add 1
+        ]
+        if [i lt notes.count] [ press ids.all_row, i ]
+        = true
+    ]
+    = false
+]
+fn pencil_key [int code, bool shift] bool [
+    if [kit.focus_what ne ids.pencil] [ = false ]
+    if [code eq enter or code eq 32] [
+        if [desk.past lt 0] [ open_day [] ] else [ desk.use_past [] ]
+        = true
+    ]
+    int by = 0
+    if [code eq 1073741904] [ by = -1 ]
+    if [code eq 1073741903] [ by = 1 ]
+    if [code eq 1073741899] [ by = 10 ]
+    if [code eq 1073741902] [ by = -10 ]
+    if [code eq 1073741898] [ by = -100000 ]
+    if [code eq 1073741901] [ by = 100000 ]
+    if [by eq 0] [ = false ]
+    if [shift] [ by = by mul 5 ]
+    desk.step by
+    = true
+]
+# Keys with Ctrl. True when it was one of them.
+# Larger, smaller or as it was.
+fn step_size [int to] int [
+    if [to lt 0 or to gt 2 or to eq notes.size] [ = 0 ]
+    notes.size = to
+    notes.changed_own []
+    edit.save_at = kit.now
+    = dress []
+]
+bool full = false
+# What is selected, when it is a few words in one place.
+fn picked_words [] str [
+    if [not doc.selected []] [ = '' ]
+    doc.order []
+    if [doc.from_p ne doc.to_p or doc.to_b sub doc.from_b gt 80] [ = '' ]
+    = text.trim [doc.words_of doc.from_p, doc.from_b, doc.to_b]
+]
+# The search with the selected words in it, or right away what to put for them.
+fn look_up [bool change] int [
+    str s = text.own [picked_words []]
+    if [change and [str.len s] eq 0 and box.last] [
+        sys.free s
+        s = text.own box.last
+    ]
+    open_box 0
+    box.inside = 1
+    if [change] [ box.inside = 2 ]
+    box.fill s
+    if [change and [str.len s] gt 0] [ if [[box.find_here [text.small s]] gt 0] [ box.start_replace [] ] ]
+    sys.free s
+    = 0
+]
+# Selects the next place, or the one before, with the words of the last search.
+fn find_next [int way] int [
+    if [not box.last] [
+        str s = picked_words []
+        if [[str.len s] eq 0] [ = look_up false ]
+        box.last = text.own s
+    ]
+    over.close_all []
+    int n = box.find_here [text.small box.last]
+    if [n eq 0] [ = toast.tell [say.w_nothing box.last] ]
+    doc.order []
+    int at = 0
+    if [way gt 0] [
+        while [at lt n] [
+            int i = page.found[at].i
+            if [i gt doc.to_p or [i eq doc.to_p and page.found[at].from ge doc.to_b]] [ break ]
+            at = at add 1
+        ]
+        if [at eq n] [ at = 0 ]
+    ] else [
+        at = n sub 1
+        while [at ge 0] [
+            int i = page.found[at].i
+            if [i lt doc.from_p or [i eq doc.from_p and page.found[at].to le doc.from_b]] [ break ]
+            at = at sub 1
+        ]
+        if [at lt 0] [ at = n sub 1 ]
+    ]
+    int i = page.found[at].i
+    int from = page.found[at].from
+    doc.put_caret i, page.found[at].to
+    doc.ab = from
+    page.forget_found []
+    over.hushed = true
+    to_paper []
+    edit.rest []
+    edit.stir []
+    page.lay_out []
+    page.reveal_caret []
+    = toast.tell [text.join [text.join [text.number [at add 1]], ' / '], [text.number n]]
+]
+fn short_key [int code, bool shift] bool [
+    if [code eq 61 or code eq 43 or code eq 1073741911] [ = [step_size [notes.size add 1]] eq 0 or true ]
+    if [code eq 45 or code eq 1073741910] [ = [step_size [notes.size sub 1]] eq 0 or true ]
+    if [code eq 48 or code eq 1073741922] [ = [step_size 1] eq 0 or true ]
+    if [code eq 107] [ = [open_box 0] eq 0 or true ]
+    if [code eq 102] [ = [look_up false] eq 0 or true ]
+    if [page.past] [ = false ]
+    if [code eq 103] [
+        int by = 1
+        if [shift] [ by = -1 ]
+        = [find_next by] eq 0 or true
+    ]
+    if [code eq 104 and not shift] [ = [look_up true] eq 0 or true ]
+    if [code eq 122] [
+        int by = -1
+        if [shift] [ by = 1 ]
+        = [edit.undo by] eq 0 or true
+    ]
+    if [code eq 121] [ = [edit.undo 1] eq 0 or true ]
+    if [code eq 115] [ = [save_again []] eq 0 or true ]
+    if [code eq 112] [ = [open_save 2] eq 0 or true ]
+    if [code eq 111] [ = [ask_file 2] eq 0 or true ]
+    if [code eq 47] [ = [frame.open frame.keys] eq 0 or true ]
+    if [code eq 108] [ = [over.ask_link []] eq 0 or true ]
+    if [code eq 46] [
+        int k = over.wrong_at doc.cp, doc.cb
+        if [k ge 0] [ over.open_fix k ]
+        = true
+    ]
+    if [code eq 44] [ = [frame.open frame.settings] eq 0 or true ]
+    if [code eq 116 and shift] [ = [open_shut []] eq 0 or true ]
+    if [code ge 49 and code le 57] [
+        int k = code sub 48
+        if [k eq 9] [ k = 1000 ]
+        = [open_number k] eq 0 or true
+    ]
+    if [code eq 110 or code eq 116] [ = [new_note ''] eq 0 or true ]
+    if [code eq 119] [ = [close_note notes.cur] eq 0 or true ]
+    if [code eq 113] [
+        over_now = true
+        = true
+    ]
+    if [code eq tab] [
+        # Through the open notes.
+        int way = 1
+        if [shift] [ way = -1 ]
+        int i = notes.cur
+        int k = 0
+        while [k lt notes.count] [
+            i = [i add way add notes.count] mod notes.count
+            if [notes.all[i].open] [ break ]
+            k = k add 1
+        ]
+        if [i ne notes.cur and notes.all[i].open] [ open_note i ]
+        = true
+    ]
+    if [kit.focus_what ne 0 and kit.focus_what ne ids.paper] [ = false ]
+    if [shift and [code eq 120 or code eq 104]] [
+        if [code eq 120] [ edit.toggle doc.strike ] else [ edit.toggle doc.mark ]
+        over.hushed = false
+        = true
+    ]
+    if [code eq 98] [ edit.toggle doc.bold ]
+    if [code eq 105] [ edit.toggle doc.italic ]
+    if [code eq 101] [ edit.toggle doc.code ]
+    if [code eq 97] [ edit.select_all [] ]
+    if [code eq 99] [ edit.copy [] ]
+    if [code eq 120] [ edit.cut [] ]
+    if [code eq 118] [ edit.paste shift ]
+    bool ours = code eq 98 or code eq 105 or code eq 101 or code eq 97 or code eq 99 or code eq 120 or code eq 118
+    if [ours] [ over.hushed = false ]
+    = ours
+]
+fn key [] int [
+    int code = stage_code []
+    bool shift = stage_shift []
+    bool ctrl = stage_ctrl []
+    bool alt = stage_alt []
+    kit.dirty = true
+    if [code eq 1073741892] [
+        full = not full
+        = stage_fullscreen full
+    ]
+    if [frame.leaving []] [ finish_window true ]
+    if [frame.win ne 0] [ = window_key code, ctrl, shift ]
+    if [over.link eq 2] [
+        if [code eq esc] [
+            over.close_link []
+            over.hushed = true
+            = to_paper []
+        ]
+        if [kit.focus_what eq ids.link_input] [
+            if [code eq enter or code eq 1073741912] [ = put_link [] ]
+            if [field.key over.address, code, ctrl, shift] [
+                over.link_bad = false
+                = 0
+            ]
+        ]
+        if [walk_or_press code, shift] [ = 0 ]
+    ]
+    if [over.link eq 1] [
+        over.close_link []
+        if [code eq esc] [ = 0 ]
+    ]
+    if [over.fix ge 0] [
+        if [code eq down] [
+            over.fix_pick = [over.fix_pick add 1] mod over.fix_count
+            = 0
+        ]
+        if [code eq up] [
+            over.fix_pick = [over.fix_pick add over.fix_count sub 1] mod over.fix_count
+            = 0
+        ]
+        if [code eq enter] [ = choose_fix over.fix_pick ]
+        over.close_fix []
+        if [code eq esc] [ = 0 ]
+    ]
+    if [menu_key code] [ = 0 ]
+    if [ctrl and not alt] [ if [short_key code, shift] [ = 0 ] ]
+    if [code eq 1073741882] [ = frame.open frame.keys ]
+    if [code eq 1073741884 and not page.past] [
+        int by = 1
+        if [shift] [ by = -1 ]
+        = find_next by
+    ]
+    if [code eq esc] [
+        if [edit.slash] [ = edit.close_slash [] ]
+        edit.rest []
+        over.hushed = true
+        let_go = true
+        if [desk.past ge 0] [ desk.leave_past true ]
+        if [toast.since ne 0 and not toast.button] [ toast.hide [] ]
+        = to_paper []
+    ]
+    if [pencil_key code, shift] [ = 0 ]
+    if [page.past] [
+        walk_or_press code, shift
+        = 0
+    ]
+    bool paper = kit.focus_what eq 0 or kit.focus_what eq ids.paper
+    if [not paper or [code eq tab and let_go]] [
+        if [walk_or_press code, shift] [
+            edit.rest []
+            if [kit.focus_what eq ids.paper] [ let_go = false ]
+            = 0
+        ]
+        if [not paper] [ = 0 ]
+    ]
+    if [code lt 1073742048 and code ne esc] [ let_go = false ]
+    over.hushed = false
+    if [edit.key code, ctrl, shift, alt] [ = 0 ]
+    = 0
+]
+fn typed [str s, bool half] int [
+    if [not s] [ = 0 ]
+    kit.dirty = true
+    if [frame.leaving []] [ finish_window true ]
+    ptr field.Field f = field_of kit.focus_what
+    if [f] [
+        if [half] [ field.half f, s ] else [ field.typed f, s ]
+        if [f eq over.address] [ over.link_bad = false ]
+        if [f eq box.ask] [
+            if [box.mode ne 1] [ box.pick = 0 ]
+            box.draw []
+        ]
+        = 0
+    ]
+    if [frame.win ne 0 or page.past or bar.menu ne 0] [ = 0 ]
+    if [kit.focus_what ne 0 and kit.focus_what ne ids.paper] [ = 0 ]
+    if [stage_ctrl [] or stage_super []] [ = 0 ]
+    if [doc.list[doc.cp].kind eq doc.hr] [ = 0 ]
+    if [half] [ = edit.half s ]
+    if [page.half_i ge 0] [ edit.half '' ]
+    over.close_fix []
+    over.close_link []
+    let_go = false
+    = edit.typed s
+]
+fn dropped [str file] int [
+    if [not file] [ = 0 ]
+    if [frame.win ne 0] [ finish_window true ]
+    if [frame.win ne 0] [
+        close_window []
+        finish_window true
+    ]
+    str low = text.small file
+    if [text.ends low, '.png' or text.ends low, '.jpg' or text.ends low, '.jpeg' or text.ends low, '.webp'] [ = take_picture file ]
+    = open_file file
+]
+
+# ---- A frame --------------------------------------------------------------
+
+fn finish_window [bool now] int [
+    if [frame.is_gone now] [ after_window [] ]
+    = 0
+]
+fn paint_toast [] int [
+    if [toast.since eq 0] [ = 0 ]
+    if [kit.now ge toast.until] [ = toast.hide [] ]
+    kit.later [toast.until sub kit.now]
+    float p = kit.bend kit.soft_out, [kit.part toast.since, 0, 300]
+    float room = [stage_w []] sub 32.0
+    float bw = 0.0
+    float h = 45.0
+    if [toast.button] [
+        bw = kit.button_w toast.button, 14.0, 16.0
+        h = 56.0
+    ]
+    float tw = kit.low [text_measure toast.words, 14.0, 600], [room sub 36.0]
+    float w = tw add 36.0
+    if [toast.button] [
+        tw = kit.low tw, [room sub 42.0 sub bw]
+        w = tw add 42.0 add bw
+    ]
+    float x = kit.whole [[[stage_w []] sub w] div 2.0]
+    float y = [stage_h []] sub 92.0 sub h add [10.0 mul [1.0 sub p]]
+    int alpha = kit.light p
+    kit.level = 2
+    paint_round x, y, w, h, 12.0, kit.tx, alpha
+    kit.words_fit [x add 18.0], [y add [h div 2.0]], toast.words, 14.0, 600, kit.bg, alpha, [tw add 0.5]
+    if [toast.button and p gt 0.2] [ kit.button ids.toast, 0, [x add w sub 8.0 sub bw], [y add 8.0], bw, 40.0, toast.button, 14.0, 3 ]
+    else [ kit.zone_plain ids.panel, 9, x, y, w, h, cursor_arrow ]
+    = 0
+]
+# The window has round corners, but not where it fills the screen.
+bool mixes = false
+fn paint_edge [] int [
+    bool round = mixes and not full and not [stage_maximized []]
+    if [not round] [ = stage_rounded 0.0 ]
+    stage_rounded 12.0
+    = paint_ring 0.0, 0.0, [[stage_w []] add 0.0], [[stage_h []] add 0.0], 12.0, 1.0, kit.s3, 255
+]
+int shown_note = -1
+fn paint_frame [] int [
+    kit.start_frame []
+    finish_window false
+    page.glide []
+    over.mark_table []
+    page.extra = trouble_high []
+    page.lay_out []
+    pull_page []
+    page.active = focused_now and frame.win eq 0 and [kit.focus_what eq 0 or kit.focus_what eq ids.paper]
+    # The caret blinks for a while, and then it stands still.
+    page.caret_on = true
+    int gone = kit.now sub edit.blink_from
+    if [page.active and not page.past and not kit.still and gone lt 10000] [
+        page.caret_on = [gone div 500] mod 2 eq 0
+        kit.later [500 sub [gone mod 500]]
+    ]
+    stage_begin kit.bg
+    if [page.active and not page.past and doc.count gt 0] [
+        page.caret_place doc.cp, doc.cb
+        stage_typing true, page.caret_x, [page.caret_y sub page.top], 2.0, page.caret_h
+    ] else [ if [not [field_of kit.focus_what]] [ stage_typing false, 0.0, 0.0, 0.0, 0.0 ] ]
+    if [notes.behind ne 0] [
+        behind.paint []
+        paint_fill [page.left sub 24.0], 0.0, [page.wide add 48.0], [[stage_h []] add 0.0], kit.bg, 255
+    ]
+    page.paint []
+    paint_trouble []
+    bar.update = null
+    if [windows.update_is ne 0] [ bar.update = windows.update_words [] ]
+    if [not page.past] [ bar.paint_outline [] ]
+    desk.paint []
+    bar.paint []
+    if [not page.past] [ over.paint [] ]
+    bar.paint_menu []
+    if [frame.win eq frame.box] [ box.paint [] ]
+    else [
+        if [frame.win eq frame.save] [ save.paint [] ]
+        else [ if [frame.win ne 0] [ windows.paint [] ] ]
+    ]
+    paint_toast []
+    kit.paint_tip []
+    paint_edge []
+    kit.end_frame []
+    = 0
+]
+
+# ---- Life -----------------------------------------------------------------
+
+fn event [int kind] int [
+    if [kind eq 1] [ over_now = true ]
+    if [kind eq 2] [
+        kit.dirty = true
+        bool now = stage_focused []
+        if [now and not focused_now] [
+            edit.blink_from = kit.now
+            asked_at = 0
+        ]
+        focused_now = now
+        see_desktop []
+        if [notes.look eq 0 and [stage_theme [] ne 2] ne kit.dark] [ dress [] ]
+    ]
+    if [kind eq 3] [ mouse_down [] ]
+    if [kind eq 4] [ mouse_up [] ]
+    if [kind eq 5] [ mouse_move [] ]
+    if [kind eq 6] [ wheel [] ]
+    if [kind eq 7] [ key [] ]
+    if [kind eq 9] [ typed [stage_input []], false ]
+    if [kind eq 10] [ typed [stage_input []], true ]
+    if [kind eq 11] [ dropped [stage_input []] ]
+    if [kind eq 12] [ if [kit.point -1000.0, -1000.0, false] [ kit.dirty = true ] ]
+    if [kind eq 13] [
+        focused_now = false
+        kit.dirty = true
+        edit.rest []
+        save_all []
+    ]
+    if [kind eq 14] [ window_dragged [] ]
+    = 0
+]
+# Without X11 it is Wayland, and that always mixes the windows.
+fn see_desktop [] int [
+    mixes = [stage_x11 []] eq 0 or [run.mixes []]
+    = 0
+]
+bool said_full = false
+pub fn save_all [] int [
+    edit.save_at = 0
+    if [not notes.unsaved []] [ = 0 ]
+    if [not full] [ notes.win_big = stage_maximized [] ]
+    if [not notes.win_big and not full] [
+        notes.win_w = stage_w []
+        notes.win_h = stage_h []
+    ]
+    if [notes.save []] [
+        said_full = false
+        = 1
+    ]
+    if [not said_full] [ toast.tell [say.w_not_kept []] ]
+    said_full = true
+    edit.save_at = kit.now add 5000
+    = 0
+]
+int asked_at = 0
+# `stub --new`, for a key of the desktop: an empty note, wherever Stub is.
+fn fresh_note [] int [
+    if [frame.win ne 0] [ finish_window true ]
+    if [frame.win ne 0] [
+        close_window []
+        finish_window true
+    ]
+    if [notes.is_empty notes.cur] [ = open_note notes.cur ]
+    = new_note ''
+]
+# What another start of Stub left for this one: a file to open, or nothing.
+fn look_for_call [] int [
+    asked_at = kit.now
+    str file = text.own [text.join notes.place, '/call']
+    if [fs.exists file] [
+        str s = fs.read_text file
+        fs.remove file
+        stage_raise []
+        if [s] [
+            if [str.eq s, '--new'] [ fresh_note [] ]
+            else [ if [[str.len s] gt 0] [ open_file s ] ]
+            sys.free s
+        ]
+    ]
+    sys.free file
+    = 0
+]
+# What has to happen now, and how long it can wait after that.
+fn work [] int [
+    int now = stage_ticks []
+    kit.now = now
+    if [edit.save_at ne 0 and now ge edit.save_at] [
+        save_all []
+        say_title []
+    ]
+    if [notes.spell and edit.spell_at ne 0 and now ge edit.spell_at and page.half_i lt 0 and desk.past lt 0] [
+        edit.spell_at = 0
+        spell.again []
+    ]
+    if [notes.spell and spell.busy []] [
+        spell.step []
+        if [spell.failed] [
+            spell.failed = false
+            notes.spell = false
+            notes.changed_own []
+            edit.save_at = kit.now
+            toast.tell [say.w_no_words []]
+        ]
+    ]
+    if [update.busy []] [
+        if [update.step []] [ said_update [] ]
+    ]
+    if [picker.busy []] [ file_asked [] ]
+    if [now sub asked_at ge 1000] [ look_for_call [] ]
+    if [kit.dirty or kit.moving] [ = 0 ]
+    int wait = 100000000
+    if [kit.due gt 0] [ wait = least wait, [seen_now add kit.due sub now] ]
+    if [edit.save_at ne 0] [ wait = least wait, [edit.save_at sub now] ]
+    if [notes.spell and edit.spell_at ne 0 and desk.past lt 0] [ wait = least wait, [edit.spell_at sub now] ]
+    if [notes.spell and spell.busy []] [ wait = 0 ]
+    if [update.busy [] or picker.busy []] [ wait = least wait, 100 ]
+    if [not focused_now] [ wait = least wait, [asked_at add 1000 sub now] ]
+    if [wait lt 0] [ wait = 0 ]
+    if [wait eq 100000000] [ = -1 ]
+    = wait
+]
+fn least [int a, int b] int [
+    if [a lt b] [ = a ]
+    = b
+]
+fn said_update [] int [
+    int k = update.said
+    update.said = 0
+    bool asked = update_asked
+    update_asked = false
+    if [k eq 2] [
+        windows.look_words = say.w_newest []
+        = toast.tell [say.w_newest []]
+    ]
+    if [k eq 3] [ = toast.tell [say.w_no_answer []] ]
+    if [k eq 4 and frame.win ne frame.update] [ = toast.offer [say.w_upd_ready windows.update_name], [say.w_restart []], toast.restart, 0, null ]
+    if [k eq 1 and frame.win eq 0 and asked] [ = frame.open frame.update ]
+    = 0
+]
+bool update_asked = false
+
+# The first note tells what Stub can do, and it has a past to pull at: every line
+# was written two or three words at a time.
+fn tour [] int [
+    int now = text.now []
+    ptr text.Text t = text.new []
+    int note = notes.count
+    int j = 0
+    while [j lt say.tour_count] [
+        int kind = text.byte say.tour_kinds, j
+        str words = say.tour_line j
+        int age = say.tour_age j
+        int most = 2
+        if [kind eq 112 or kind eq 103] [ most = 3 ]
+        int n = str.len words
+        int end = 0
+        int spoken = 0
+        while [end lt n] [
+            int k = 0
+            while [k lt most and end lt n] [
+                end = end add 1
+                while [end lt n and [text.byte words, end] ne 32] [ end = end add 1 ]
+                k = k add 1
+            ]
+            spoken = spoken add most
+            text.clear t
+            int i = 0
+            while [i lt j] [
+                int was = text.byte say.tour_kinds, i
+                if [was ne 103 or say.tour_gone lt age] [
+                    if [was eq 103] [ was = 112 ]
+                    text.put t, was
+                    text.add t, [say.tour_line i]
+                    text.put t, 10
+                ]
+                i = i add 1
+            ]
+            int shown = kind
+            if [kind eq 103] [ shown = 112 ]
+            if [kind eq 120 and end lt n] [ shown = 116 ]
+            text.put t, shown
+            text.add_part t, words, 0, end
+            text.put t, 10
+            int when = now sub [age mul 60] add [spoken mul 7 div 10]
+            if [note eq notes.count] [
+                notes.make note, [text.peek t]
+                notes.all[note].steps[0].t = when
+            ] else [ notes.add_step note, [text.peek t], when, -1, 0, false ]
+        ]
+        j = j add 1
+    ]
+    text.free t
+    = note
+]
+
+# The fonts lie beside the program, in ../share/stub, or where it was built.
+fn fonts [] int [
+    str me = run.myself []
+    str dir = null
+    if [me] [
+        str home = path.dirname me
+        str beside = text.join home, '/fonts'
+        str shared = text.join home, '/../share/stub/fonts'
+        if [fs.exists [text.join beside, '/Inter.ttf']] [ dir = beside ]
+        else [ if [fs.exists [text.join shared, '/Inter.ttf']] [ dir = shared ] ]
+        str source = text.join home, '/../fonts'
+        if [not dir and fs.exists [text.join source, '/Inter.ttf']] [ dir = source ]
+    ]
+    str told = run.env 'STUB_FONTS'
+    if [told] [ dir = told ]
+    if [dir] [
+        stage_font_file [text.join dir, '/Inter.ttf']
+        stage_font_file [text.join dir, '/JetBrainsMono.ttf']
+    ]
+    = stage_font 'Inter Variable, Inter, Noto Sans, Noto Sans CJK JP, sans-serif'
+]
+fn wants_still [] bool [
+    if [run.env 'STUB_STILL'] [ = true ]
+    str set = text.join [run.home []], '/.config/gtk-3.0/settings.ini'
+    if [not fs.exists set] [ = false ]
+    str s = fs.read_text set
+    if [not s] [ = false ]
+    bool still = text.has s, 'gtk-enable-animations=0' or text.has s, 'gtk-enable-animations=false'
+    sys.free s
+    = still
+]
+
+# Opens the window and stays until it is closed. Returns what the program ends
+# with.
+pub fn live [str file] int [
+    if [file] [
+        bool new = str.eq file, '--new'
+        if [not new and [str.len file] gt 0 and not [run.is_absolute file]] [ file = text.own [text.join [text.join [fs.cwd []], '/'], file] ]
+    ]
+    str place = run.env 'STUB_HOME'
+    if [not place] [
+        str base = run.env 'XDG_DATA_HOME'
+        if [not base] [ base = text.join [run.home []], '/.local/share' ]
+        place = text.join base, '/stub'
+    ]
+    place = text.own place
+    bool had = notes.load place
+    if [not [run.lock [text.join place, '/lock']]] [
+        # The Stub that is already open takes it.
+        if [not file] [ file = '' ]
+        fs.write_text [text.join place, '/call'], file
+        = 0
+    ]
+    if [not had] [
+        # Its words are in the language of the computer.
+        str tongue = run.env 'LANG'
+        if [tongue] [
+            if [str.starts tongue, 'mn'] [ notes.lang = 1 ]
+            if [str.starts tongue, 'ja'] [ notes.lang = 2 ]
+        ]
+        say.lang = notes.lang
+        notes.cur = tour []
+    ]
+    bool any = false
+    int i = 0
+    while [i lt notes.count] [
+        if [notes.all[i].gone eq 0] [ any = true ]
+        i = i add 1
+    ]
+    if [not any] [ notes.cur = notes.make notes.count, '' ]
+    run.know_letters []
+    if [[run.env 'STUB_GPU'] eq null] [ run.see_through [] ]
+    stage_name 'Stub', windows.version, 'stub'
+    stage_frameless true
+    stage_rounded 12.0
+    stage_light [[run.env 'STUB_GPU'] eq null]
+    if [not [stage_open 'Stub', notes.win_w, notes.win_h]] [
+        str why = stage_error []
+        io.print 'Stub cannot open a window: [why]\n'
+        = 1
+    ]
+    stage_minimum 420, 420
+    see_desktop []
+    if [notes.win_big] [ stage_maximize true ]
+    fonts []
+    kit.still = wants_still []
+    kit.now = stage_ticks []
+    dress []
+    behind.load []
+    if [notes.all[notes.cur].gone ne 0] [
+        i = 0
+        while [i lt notes.count and notes.all[notes.cur].gone ne 0] [
+            if [notes.all[i].gone eq 0] [ notes.cur = i ]
+            i = i add 1
+        ]
+    ]
+    open_note notes.cur
+    edit.blink_from = kit.now
+    if [file] [
+        if [str.eq file, '--new'] [ fresh_note [] ]
+        else [ if [[str.len file] gt 0] [ open_file file ] ]
+    ]
+    if [not notes.met] [
+        frame.open frame.hello
+        windows.write_name []
+    ]
+    if [notes.updates and notes.met and not [run.env 'STUB_STILL']] [ if [update.can []] [ update.look false ] ]
+    stay []
+    desk.leave_past false
+    save_all []
+    spell.stop []
+    update.stop []
+    picker.stop []
+    str me = null
+    if [restarting] [ me = run.myself [] ]
+    stage_close []
+    if [me] [
+        # The old program is gone, but its name is still there.
+        int cut = text.find me, ' (deleted)', 0
+        if [cut gt 0] [ me = text.part me, 0, cut ]
+        run.become me
+    ]
+    = 0
+]
+fn stay [] int [
+    while [not over_now] [
+        int wait = work []
+        if [kit.moving] [
+            wait = seen_now add 16 sub kit.now
+            if [wait lt 0 or wait gt 16] [ wait = 0 ]
+        ]
+        if [kit.dirty] [ wait = 0 ]
+        int kind = stage_wait wait
+        while [kind ne 0 and not over_now] [
+            kit.now = stage_ticks []
+            event kind
+            kind = stage_wait 0
+        ]
+        kit.now = stage_ticks []
+        bool time = kit.due gt 0 and kit.now sub seen_now ge kit.due
+        if [kit.dirty or time or [kit.moving and kit.now sub seen_now ge 15]] [
+            seen_now = kit.now
+            paint_frame []
+            stage_end []
+        ]
+    ]
+    = 0
+]

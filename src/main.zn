@@ -1,0 +1,8 @@
+# Stub: notes that get shorter the more you write. The words are in words.zn,
+# the page in page.zn, and app.zn brings everything together.
+use './app.zn' as app
+
+fn main [int argc, ptr str argv] int [
+    if [argc gt 1] [ = app.live argv[1] ]
+    = app.live null
+]

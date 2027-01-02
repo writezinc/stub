@@ -1,0 +1,366 @@
+# First made from the design in the LucidPad repository. Change it here.
+# Every word of Stub in English, Mongolian and Japanese.
+use './text.zn' as text
+
+pub int lang = 0
+
+fn pick [str en, str mn, str ja] str [
+    if [lang eq 1] [ = mn ]
+    if [lang eq 2] [ = ja ]
+    = en
+]
+
+pub fn w_open [] str [ = pick 'Open notes', 'Нээлттэй тэмдэглэл', '開いているノート' ]
+pub fn w_new_ [] str [ = pick 'New note', 'Шинэ тэмдэглэл', '新しいノート' ]
+pub fn w_find [] str [ = pick 'Find', 'Хайх', '検索' ]
+pub fn w_more [] str [ = pick 'More', 'Бусад', 'その他' ]
+pub fn w_close [] str [ = pick 'Close', 'Хаах', '閉じる' ]
+pub fn w_note [] str [ = pick 'Note', 'Тэмдэглэл', 'ノート' ]
+pub fn w_headings [] str [ = pick 'Headings', 'Гарчгууд', '見出し' ]
+pub fn w_selected [] str [ = pick 'Selected words', 'Сонгосон үг', '選択した文字' ]
+pub fn w_add [] str [ = pick 'Add', 'Нэмэх', '追加' ]
+pub fn w_pencil [] str [ = pick 'Pencil. Pull it left to go back in time', 'Харандаа. Зүүн тийш татвал өмнөх үе рүү буцна', '鉛筆。左に引くと前の状態に戻ります' ]
+pub fn w_hint [] str [ = pick 'Title', 'Гарчиг', 'タイトル' ]
+pub fn w_line [] str [ = pick 'Write, or press / for more', 'Бичээрэй, эсвэл / дарна уу', '書くか、/ を押す' ]
+pub fn w_untitled [] str [ = pick 'New note', 'Шинэ тэмдэглэл', '新しいノート' ]
+pub fn w_ask [] str [ = pick 'Find or do anything', 'Хайх, эсвэл юу ч хийх', '検索と操作' ]
+pub fn w_replace_with [str a] str [
+    = text.fill [pick 'Put in place of “~1”', '“~1”-ийн оронд', '「~1」の代わりに'], a, '', ''
+]
+pub fn w_notes [] str [ = pick 'Notes', 'Тэмдэглэл', 'ノート' ]
+pub fn w_here [] str [ = pick 'In this note', 'Энэ тэмдэглэлд', 'このノート' ]
+pub fn w_todo [] str [ = pick 'Do', 'Хийх', '操作' ]
+pub fn w_closed [] str [ = pick 'Closed', 'Хаасан', '閉じた' ]
+pub fn w_would_lose [str a] str [
+    = text.fill [pick 'Something in “~1” would be lost there.', '“~1” доторх зарим зүйл алдагдах байсан.', '「~1」の一部が失われてしまいます。'], a, '', ''
+]
+pub fn w_not_there [str a] str [
+    = text.fill [pick '“~1” is not there.', '“~1” олдсонгүй.', '「~1」が見つかりません。'], a, '', ''
+]
+pub fn w_nothing [str a] str [
+    = text.fill [pick 'Nothing with “~1”.', '“~1” олдсонгүй.', '「~1」は見つかりません。'], a, '', ''
+]
+pub fn w_new_named [str a] str [
+    = text.fill [pick 'New note “~1”', '“~1” нэртэй тэмдэглэл', '「~1」を作る'], a, '', ''
+]
+pub fn w_replace [str a] str [
+    = text.fill [pick 'Replace “~1”', '“~1”-г солих', '「~1」を置き換える'], a, '', ''
+]
+pub fn w_next [] str [ = pick 'Find the next one', 'Дараагийнхыг олох', '次を探す' ]
+pub fn w_put_for [] str [ = pick 'Replace words', 'Үг солих', '文字を置き換える' ]
+pub fn w_replace_go [str a] str [
+    = text.fill [pick 'Replace ~1', '~1-г солих', '~1件を置き換える'], a, '', ''
+]
+pub fn w_open_file [] str [ = pick 'Open a file', 'Файл нээх', 'ファイルを開く' ]
+pub fn w_dark [] str [ = pick 'Dark', 'Бараан', 'ダーク' ]
+pub fn w_light [] str [ = pick 'Light', 'Цайвар', 'ライト' ]
+pub fn w_system [] str [ = pick 'System', 'Систем', 'システム' ]
+pub fn w_go_dark [] str [ = pick 'Turn dark', 'Бараан болгох', 'ダークにする' ]
+pub fn w_go_light [] str [ = pick 'Turn light', 'Цайвар болгох', 'ライトにする' ]
+pub fn w_copy_md [] str [ = pick 'Copy as Markdown', 'Markdown-оор хуулах', 'Markdownでコピー' ]
+pub fn w_copy_text [] str [ = pick 'Copy as text', 'Текстээр хуулах', 'テキストでコピー' ]
+pub fn w_remove [] str [ = pick 'Delete note', 'Тэмдэглэл устгах', 'ノートを削除' ]
+pub fn w_settings [] str [ = pick 'Settings', 'Тохиргоо', '設定' ]
+pub fn w_today [] str [ = pick 'Today', 'Өнөөдөр', '今日' ]
+pub fn w_count [str a] str [
+    if [str.eq a, '1'] [ = pick '1 word', '1 үг', '1語' ]
+    = text.fill [pick '~1 words', '~1 үг', '~1語'], a, '', ''
+]
+pub fn w_wrote [] str [ = pick 'words written today', 'үг өнөөдөр бичсэн', '語を今日書きました' ]
+pub fn w_lasts [] str [ = pick 'A pencil is 1,000 words.', 'Нэг харандаа 1,000 үг хүрнэ.', '鉛筆1本は1,000語です。' ]
+pub fn w_this_note [str a, str b, str c] str [
+    = text.fill [pick 'This note has ~1 words and ~2 characters. It takes ~3 min to read.', 'Энэ тэмдэглэлд ~1 үг, ~2 тэмдэгт бий. Уншихад ~3 минут.', 'このノートは~1語、~2文字です。~3分で読めます。'], a, b, c
+]
+pub fn w_fresh [] str [ = pick 'That pencil is a stub now. Here is a new one.', 'Харандаа дууслаа. Шинийг авлаа.', '鉛筆を使い切りました。新しい1本です。' ]
+pub fn w_stubs [str a] str [
+    if [str.eq a, '1'] [ = pick '1 stub so far', '1 харандаа дуусгасан', '1本使い切りました' ]
+    = text.fill [pick '~1 stubs so far', '~1 харандаа дуусгасан', '~1本使い切りました'], a, '', ''
+]
+pub fn w_is_closed [] str [ = pick 'Closed. Search still finds it.', 'Хаалаа. Хайвал олдоно.', '閉じました。検索で見つかります。' ]
+pub fn w_removed [] str [ = pick 'Deleted', 'Устгалаа', '削除しました' ]
+pub fn w_undo [] str [ = pick 'Undo', 'Буцаах', '元に戻す' ]
+pub fn w_copied [] str [ = pick 'Copied', 'Хууллаа', 'コピーしました' ]
+pub fn w_cannot_copy [] str [ = pick 'Could not copy. Select the text and press Ctrl C.', 'Хуулж чадсангүй. Текстээ сонгоод Ctrl C дарна уу.', 'コピーできません。文字を選んで Ctrl C を押してください。' ]
+pub fn w_back [] str [ = pick 'Brought back', 'Буцааж авчирлаа', '戻しました' ]
+pub fn w_kept [] str [ = pick 'The note is as it was', 'Тэмдэглэл өмнөх хэвэндээ орлоо', '前の状態に戻しました' ]
+pub fn w_replaced [str a] str [
+    = text.fill [pick '~1 replaced', '~1 солигдлоо', '~1件置き換えました'], a, '', ''
+]
+pub fn w_bad_file [] str [ = pick 'Only text and Markdown files open here.', 'Зөвхөн текст, Markdown файл нээнэ.', 'テキストとMarkdownだけ開けます。' ]
+pub fn w_to_now [] str [ = pick 'Back to now', 'Одоо руу', '今に戻る' ]
+pub fn w_use [] str [ = pick 'Use this one', 'Үүнийг авах', 'これを使う' ]
+pub fn w_now [] str [ = pick 'Now', 'Одоо', '今' ]
+pub fn w_just [] str [ = pick 'Just now', 'Дөнгөж сая', 'たった今' ]
+pub fn w_ago [str a] str [
+    = text.fill [pick '~1 min ago', '~1 минутын өмнө', '~1分前'], a, '', ''
+]
+pub fn w_press [] str [ = pick 'Press to bring back', 'Дарж буцаах', '押すと戻ります' ]
+pub fn w_look [] str [ = pick 'Look', 'Харагдах байдал', '外観' ]
+pub fn w_pencils [] str [ = pick 'Pencil', 'Харандаа', '鉛筆' ]
+pub fn w_letters [] str [ = pick 'Letters', 'Үсэг', '文字' ]
+pub fn w_sans [] str [ = pick 'Plain', 'Энгийн', '標準' ]
+pub fn w_serif [] str [ = pick 'Book', 'Ном', '本' ]
+pub fn w_mono [] str [ = pick 'Code', 'Код', 'コード' ]
+pub fn w_size [] str [ = pick 'Size', 'Хэмжээ', '大きさ' ]
+pub fn w_small [] str [ = pick 'Small', 'Жижиг', '小' ]
+pub fn w_normal [] str [ = pick 'Normal', 'Дунд', '中' ]
+pub fn w_large [] str [ = pick 'Large', 'Том', '大' ]
+pub fn w_language [] str [ = pick 'Language', 'Хэл', '言語' ]
+pub fn w_fade [] str [ = pick 'Fade the rest while writing', 'Бичих үед бусдыг бүдгэрүүлэх', '書いている間、ほかを薄くする' ]
+pub fn w_spell [] str [ = pick 'Check spelling', 'Алдаа шалгах', 'スペルチェック' ]
+pub fn w_yellow [] str [ = pick 'Yellow', 'Шар', '黄' ]
+pub fn w_pink [] str [ = pick 'Pink', 'Ягаан', 'ピンク' ]
+pub fn w_blue [] str [ = pick 'Blue', 'Цэнхэр', '青' ]
+pub fn w_red [] str [ = pick 'Red', 'Улаан', '赤' ]
+pub fn w_mint [] str [ = pick 'Mint', 'Цайвар ногоон', 'ミント' ]
+pub fn w_white [] str [ = pick 'No color', 'Өнгөгүй', '色なし' ]
+pub fn w_b_h2 [] str [ = pick 'Heading', 'Гарчиг', '見出し' ]
+pub fn w_b_h3 [] str [ = pick 'Small heading', 'Жижиг гарчиг', '小見出し' ]
+pub fn w_b_todo [] str [ = pick 'To-do', 'Хийх зүйл', 'やること' ]
+pub fn w_b_ul [] str [ = pick 'List', 'Жагсаалт', 'リスト' ]
+pub fn w_b_ol [] str [ = pick 'Numbers', 'Дугаартай', '番号' ]
+pub fn w_b_quote [] str [ = pick 'Quote', 'Ишлэл', '引用' ]
+pub fn w_b_pre [] str [ = pick 'Code', 'Код', 'コード' ]
+pub fn w_b_hr [] str [ = pick 'Break', 'Завсар', '区切り' ]
+pub fn w_b_date [] str [ = pick 'Date today', 'Өнөөдрийн огноо', '今日の日付' ]
+pub fn w_bold [] str [ = pick 'Bold', 'Тод', '太字' ]
+pub fn w_italic [] str [ = pick 'Italic', 'Налуу', '斜体' ]
+pub fn w_strike [] str [ = pick 'Crossed out', 'Дарсан', '取り消し線' ]
+pub fn w_mark [] str [ = pick 'Marked', 'Тэмдэглэсэн', 'マーカー' ]
+pub fn w_heading [] str [ = pick 'Heading', 'Гарчиг', '見出し' ]
+pub fn w_save_as [] str [ = pick 'Save as a file', 'Файл болгож хадгалах', 'ファイルに保存' ]
+pub fn w_file_name [] str [ = pick 'Name', 'Нэр', '名前' ]
+pub fn w_md [] str [ = pick 'Markdown', 'Markdown', 'Markdown' ]
+pub fn w_md_note [] str [ = pick 'Headings, lists, links', 'Гарчиг, жагсаалт, холбоос', '見出し、リスト、リンク' ]
+pub fn w_txt [] str [ = pick 'Text', 'Текст', 'テキスト' ]
+pub fn w_txt_note [] str [ = pick 'Only the words', 'Зөвхөн үгс', '文字だけ' ]
+pub fn w_pdf [] str [ = pick 'PDF', 'PDF', 'PDF' ]
+pub fn w_pdf_note [] str [ = pick 'To print or send', 'Хэвлэх, илгээхэд', '印刷や共有に' ]
+pub fn w_save [] str [ = pick 'Save', 'Хадгалах', '保存' ]
+pub fn w_replace_file [] str [ = pick 'Replace it', 'Солих', '置き換える' ]
+pub fn w_is_there [str a] str [
+    = text.fill [pick 'There is already a file called ~1.', '~1 нэртэй файл аль хэдийн байна.', '~1 はすでにあります。'], a, '', ''
+]
+pub fn w_also_in [str a] str [
+    = text.fill [pick 'This note is also in ~1. What you write goes there too.', 'Энэ тэмдэглэл ~1 файлд бас бий. Бичсэн зүйл тийш давхар орно.', 'このノートは ~1 にもあります。書いた内容はそこにも入ります。'], a, '', ''
+]
+pub fn w_saved_in [str a] str [
+    = text.fill [pick 'Saved in ~1', '~1 файлд хадгаллаа', '~1 に保存しました'], a, '', ''
+]
+pub fn w_not_saved [] str [ = pick 'The file was not saved.', 'Файл хадгалагдсангүй.', 'ファイルを保存できませんでした。' ]
+pub fn w_file_moved [str a] str [
+    = text.fill [pick '~1 was moved or deleted. The whole note is still here.', '~1 зөөгдсөн эсвэл устсан байна. Тэмдэглэл бүтнээрээ энд бий.', '~1 は移動または削除されました。ノートはすべてここにあります。'], a, '', ''
+]
+pub fn w_file_stuck [str a] str [
+    = text.fill [pick '~1 could not be saved, because the disk is full. The whole note is still here.', 'Диск дүүрсэн тул ~1 хадгалагдсангүй. Тэмдэглэл бүтнээрээ энд бий.', 'ディスクがいっぱいで ~1 を保存できません。ノートはすべてここにあります。'], a, '', ''
+]
+pub fn w_find_it [] str [ = pick 'Find it', 'Олох', '探す' ]
+pub fn w_save_again [] str [ = pick 'Save it again', 'Дахин хадгалах', 'もう一度保存' ]
+pub fn w_try_again [] str [ = pick 'Try again', 'Дахин оролдох', 'もう一度試す' ]
+pub fn w_elsewhere [] str [ = pick 'Save somewhere else', 'Өөр газар хадгалах', '別の場所に保存' ]
+pub fn w_link [] str [ = pick 'Link', 'Холбоос', 'リンク' ]
+pub fn w_link_to [] str [ = pick 'Paste a link', 'Холбоосоо буулгана уу', 'リンクを貼り付け' ]
+pub fn w_open_link [] str [ = pick 'Open link', 'Холбоос нээх', 'リンクを開く' ]
+pub fn w_change [] str [ = pick 'Change', 'Өөрчлөх', '変更' ]
+pub fn w_unlink [] str [ = pick 'Remove link', 'Холбоос арилгах', 'リンクを外す' ]
+pub fn w_bad_link [] str [ = pick 'That is not a link.', 'Энэ холбоос биш байна.', 'リンクではありません。' ]
+pub fn w_done [] str [ = pick 'Done', 'Болсон', '完了' ]
+pub fn w_b_table [] str [ = pick 'Table', 'Хүснэгт', '表' ]
+pub fn w_row_add [] str [ = pick 'Add a row', 'Мөр нэмэх', '行を追加' ]
+pub fn w_row_cut [] str [ = pick 'Remove this row', 'Энэ мөрийг хасах', 'この行を削除' ]
+pub fn w_col_add [] str [ = pick 'Add a column', 'Багана нэмэх', '列を追加' ]
+pub fn w_col_cut [] str [ = pick 'Remove this column', 'Энэ баганыг хасах', 'この列を削除' ]
+pub fn w_table_cut [] str [ = pick 'Delete table', 'Хүснэгт устгах', '表を削除' ]
+pub fn w_deleted [] str [ = pick 'Deleted notes', 'Устгасан тэмдэглэл', '削除したノート' ]
+pub fn w_gone_rule [] str [ = pick 'They wait here for 30 days.', 'Энд 30 хоног хадгалагдана.', '30日間ここに残ります。' ]
+pub fn w_days_left [str a] str [
+    if [str.eq a, '1'] [ = pick '1 day left', '1 хоног үлдсэн', 'あと1日' ]
+    = text.fill [pick '~1 days left', '~1 хоног үлдсэн', 'あと~1日'], a, '', ''
+]
+pub fn w_bring [] str [ = pick 'Bring back', 'Буцаах', '戻す' ]
+pub fn w_forever [] str [ = pick 'Delete for good', 'Бүрмөсөн устгах', '完全に削除' ]
+pub fn w_sure_forever [] str [ = pick 'Press again to delete', 'Устгах бол дахин дарна уу', 'もう一度押すと削除' ]
+pub fn w_all_forever [] str [ = pick 'Delete all for good', 'Бүгдийг бүрмөсөн устгах', 'すべて完全に削除' ]
+pub fn w_no_gone [] str [ = pick 'Nothing here. A deleted note waits here for 30 days.', 'Энд юу ч алга. Устгасан тэмдэглэл энд 30 хоног хадгалагдана.', '何もありません。削除したノートは30日間ここに残ります。' ]
+pub fn w_upd_ready [str a] str [
+    = text.fill [pick 'Stub ~1 is ready', 'Stub ~1 бэлэн боллоо', 'Stub ~1 があります'], a, '', ''
+]
+pub fn w_news_1 [] str [ = pick 'Tables, made with /', '/ дарж хүснэгт хийнэ', '/ で表を作れます' ]
+pub fn w_news_2 [] str [ = pick 'Links in your notes', 'Тэмдэглэлд холбоос оруулна', 'ノートにリンクを入れられます' ]
+pub fn w_news_3 [] str [ = pick 'Deleted notes wait for 30 days', 'Устгасан тэмдэглэл 30 хоног хадгалагдана', '削除したノートは30日間残ります' ]
+pub fn w_update [] str [ = pick 'Update', 'Шинэчлэх', '更新' ]
+pub fn w_later [] str [ = pick 'Later', 'Дараа', 'あとで' ]
+pub fn w_loaded [str a, str b] str [
+    = text.fill [pick '~1 of ~2 MB', '~2 MB-аас ~1', '~2 MB中 ~1 MB'], a, b, ''
+]
+pub fn w_upd_done [] str [ = pick 'Stub closes and opens again. Your notes stay where they are.', 'Stub хаагдаад дахин нээгдэнэ. Тэмдэглэлүүд хэвээрээ.', 'Stubを閉じて開き直します。ノートはそのままです。' ]
+pub fn w_restart [] str [ = pick 'Open again', 'Дахин нээх', '開き直す' ]
+pub fn w_upd_stop [] str [ = pick 'The download stopped. Check the internet and try again.', 'Татаж дуусаагүй зогслоо. Интернэтээ шалгаад дахин оролдоно уу.', 'ダウンロードが止まりました。接続を確かめて、もう一度試してください。' ]
+pub fn w_is_new [str a] str [
+    = text.fill [pick 'This is Stub ~1 now', 'Одоо Stub ~1 боллоо', 'Stub ~1 になりました'], a, '', ''
+]
+pub fn w_look4 [] str [ = pick 'Look for updates', 'Шинэчлэлт шалгах', '更新を確認' ]
+pub fn w_newest [] str [ = pick 'This is the newest', 'Хамгийн шинэ нь байна', '最新です' ]
+pub fn w_start [] str [ = pick 'Start with the computer', 'Компьютертэй хамт нээгдэх', 'パソコンと一緒に起動' ]
+pub fn w_updates [] str [ = pick 'Look for updates by itself', 'Шинэчлэлтийг өөрөө шалгах', '更新を自動で確認' ]
+pub fn w_behind [] str [ = pick 'Behind the page', 'Хуудасны ард', 'ページの後ろ' ]
+pub fn w_nothing_ [] str [ = pick 'Nothing', 'Хоосон', 'なし' ]
+pub fn w_mat [] str [ = pick 'Cutting mat', 'Зүсэх дэвсгэр', 'カッティングマット' ]
+pub fn w_picture [] str [ = pick 'Your picture', 'Өөрийн зураг', '自分の画像' ]
+pub fn w_bad_picture [] str [ = pick 'Only pictures and videos work here.', 'Зөвхөн зураг, бичлэг оруулна.', '画像と動画だけ使えます。' ]
+pub fn w_reset [] str [ = pick 'Reset settings', 'Тохиргоог сэргээх', '設定をリセット' ]
+pub fn w_sure_reset [] str [ = pick 'Press again to reset', 'Сэргээх бол дахин дарна уу', 'もう一度押すとリセット' ]
+pub fn w_reset_note [] str [ = pick 'Your notes stay.', 'Тэмдэглэлүүд хэвээрээ.', 'ノートはそのままです。' ]
+pub fn w_begin [] str [ = pick 'Start writing', 'Бичиж эхлэх', '書き始める' ]
+pub fn w_shortcuts [] str [ = pick 'Shortcuts', 'Товчлол', 'ショートカット' ]
+pub fn w_redo [] str [ = pick 'Do again', 'Дахин хийх', 'やり直す' ]
+pub fn w_line_start [] str [ = pick 'At the start of a line', 'Мөрийн эхэнд', '行の先頭で' ]
+pub fn w_all [str a] str [
+    = text.fill [pick 'All ~1 open notes', 'Нээлттэй ~1 тэмдэглэл', '開いているノート ~1件'], a, '', ''
+]
+pub fn w_leave [] str [ = pick 'Leave it like this', 'Ингээд үлдээх', 'このままにする' ]
+pub fn w_fixes [] str [ = pick 'Spelling', 'Үсгийн алдаа', 'スペル' ]
+
+# What only a real computer has to say.
+pub fn w_find_file [] str [ = pick 'Find a file', 'Файл хайх', 'ファイルを探す' ]
+pub fn w_find_folder [] str [ = pick 'Find a folder', 'Хавтас хайх', 'フォルダを探す' ]
+pub fn w_find_picture [] str [ = pick 'Find a picture', 'Зураг хайх', '画像を探す' ]
+pub fn w_use_folder [] str [ = pick 'Use this folder', 'Энэ хавтсыг авах', 'このフォルダを使う' ]
+pub fn w_folder [] str [ = pick 'Folder', 'Хавтас', 'フォルダ' ]
+pub fn w_empty_folder [] str [ = pick 'Nothing to open here.', 'Энд нээх зүйл алга.', 'ここに開けるものはありません。' ]
+pub fn w_no_words [] str [ = pick 'No dictionary yet. Install hunspell or aspell.', 'Толь бичиг алга. hunspell эсвэл aspell суулгана уу.', '辞書がありません。hunspell か aspell を入れてください。' ]
+pub fn w_no_reader [] str [ = pick 'To use this picture, install ffmpeg.', 'Энэ зургийг ашиглахын тулд ffmpeg суулгана уу.', 'この画像を使うには ffmpeg を入れてください。' ]
+pub fn w_looking [] str [ = pick 'Looking for updates', 'Шинэчлэлт хайж байна', '更新を探しています' ]
+pub fn w_no_answer [] str [ = pick 'Could not look for updates. Check the internet.', 'Шинэчлэлт хайж чадсангүй. Интернэтээ шалгана уу.', '更新を確認できません。インターネットを確認してください。' ]
+pub fn w_save_all [] str [ = pick 'Save every note as files', 'Бүх тэмдэглэлийг файл болгох', 'すべてのノートをファイルに保存' ]
+pub fn w_all_stuck [] str [ = pick 'Could not save every note there. Try another folder.', 'Бүх тэмдэглэлийг тэнд хадгалж чадсангүй. Өөр хавтас сонгоно уу.', 'すべては保存できませんでした。別のフォルダを選んでください。' ]
+pub fn w_take_file [] str [ = pick 'Use the file', 'Файлыг авах', 'ファイルを使う' ]
+pub fn w_reopen [] str [ = pick 'Open the last closed note', 'Сүүлд хаасныг нээх', '最後に閉じたノートを開く' ]
+pub fn w_paste_plain [] str [ = pick 'Paste only the words', 'Зөвхөн үгийг буулгах', '文字だけ貼り付け' ]
+pub fn w_move_line [] str [ = pick 'Move the line', 'Мөрийг зөөх', '行を動かす' ]
+pub fn w_tick [] str [ = pick 'Tick a to-do', 'Хийх зүйлийг тэмдэглэх', 'ToDoにチェック' ]
+pub fn w_text_size [] str [ = pick 'Text size', 'Үсгийн хэмжээ', '文字の大きさ' ]
+pub fn w_full [] str [ = pick 'Full screen', 'Бүтэн дэлгэц', '全画面' ]
+pub fn w_around [] str [ = pick 'Around words', 'Үгийн хоёр талд', '文字の前後に' ]
+pub fn w_step_in [] str [ = pick 'Move a list item in', 'Жагсаалтыг дотогшлуулах', 'リストを一段下げる' ]
+pub fn w_not_kept [] str [ = pick 'The disk is full or locked. Your last words are not saved.', 'Диск дүүрсэн эсвэл түгжигдсэн. Сүүлийн үгс хадгалагдаагүй.', 'ディスクがいっぱいか、書き込めません。最後の文字は保存されていません。' ]
+pub fn w_picked [str a, str b] str [ = text.fill [pick '~1 of ~2 words', '~2 үгийн ~1', '~2語のうち~1語'], a, b, '' ]
+pub fn w_file_changed [str a] str [ = text.fill [pick 'Another program changed ~1. If you use the file, this text stays in the pencil.', 'Өөр програм ~1 файлыг өөрчилсөн байна. Файлыг авбал энэ текст харандаанд үлдэнэ.', 'ほかのアプリが ~1 を変更しました。ファイルを使っても、この文章は鉛筆に残ります。'], a, '', '' ]
+pub fn w_taken_in [str a] str [ = text.fill [pick 'This is the new ~1. The old text is in the pencil.', '~1 шинэчлэгдсэн байна. Хуучин текст харандаанд бий.', '~1 の新しい内容です。前の文章は鉛筆に残っています。'], a, '', '' ]
+pub fn w_all_saved [str a, str b] str [ = text.fill [pick '~1 notes saved in ~2', '~1 тэмдэглэлийг ~2 дотор хадгаллаа', '~1件のノートを ~2 に保存しました'], a, b, '' ]
+
+# The first note: a kind, the words, how many minutes ago, and for a deleted
+# line when it went.
+pub int tour_count = 14
+pub fn tour_line [int i] str [
+    = match i [
+        is 0 [ 'Start here' ]
+        is 1 [ 'This note is the tour. Everything in it works, so try things on these lines.' ]
+        is 2 [ 'Write' ]
+        is 3 [ 'Press / on an empty line for headings, lists and to-dos. Select a few words to make them bold or mark them.' ]
+        is 4 [ 'Open Stub' ]
+        is 5 [ 'Tick this off' ]
+        is 6 [ 'This paragraph was deleted. Press it and it comes back.' ]
+        is 7 [ 'Go back' ]
+        is 8 [ 'Pull the pencil below to the left. The note goes back to how it was, word by word. There is a deleted paragraph in it. Stop when you see it.' ]
+        is 9 [ 'The pencil also gets shorter as you write. After a thousand words it is a stub, and you get a new one.' ]
+        is 10 [ 'Find' ]
+        is 11 [ 'Ctrl K finds notes, the words in them, and everything the app can do.' ]
+        is 12 [ 'Leave' ]
+        is 13 [ 'There is no save button, because it is always saved. A closed note is not lost either, search still finds it.' ]
+        else [ '' ]
+    ]
+]
+pub str tour_kinds = '1p2pxtg2pp2p2p'
+pub fn tour_age [int i] int [
+    = match i [
+        is 0 [ 52 ]
+        is 1 [ 51 ]
+        is 2 [ 48 ]
+        is 3 [ 47 ]
+        is 4 [ 45 ]
+        is 5 [ 44 ]
+        is 6 [ 31 ]
+        is 7 [ 18 ]
+        is 8 [ 16 ]
+        is 9 [ 11 ]
+        is 10 [ 8 ]
+        is 11 [ 7 ]
+        is 12 [ 5 ]
+        is 13 [ 3 ]
+        else [ 0 ]
+    ]
+]
+pub int tour_gone = 12
+
+# Dates. Sunday and January are 0.
+pub fn day_short [int i] str [
+    = match i [
+        is 0 [ pick 'Sun', 'Ня', '日' ]
+        is 1 [ pick 'Mon', 'Да', '月' ]
+        is 2 [ pick 'Tue', 'Мя', '火' ]
+        is 3 [ pick 'Wed', 'Лх', '水' ]
+        is 4 [ pick 'Thu', 'Пү', '木' ]
+        is 5 [ pick 'Fri', 'Ба', '金' ]
+        is 6 [ pick 'Sat', 'Бя', '土' ]
+        else [ '' ]
+    ]
+]
+pub fn day_long [int i] str [
+    = match i [
+        is 0 [ pick 'Sunday', 'ням', '日曜日' ]
+        is 1 [ pick 'Monday', 'даваа', '月曜日' ]
+        is 2 [ pick 'Tuesday', 'мягмар', '火曜日' ]
+        is 3 [ pick 'Wednesday', 'лхагва', '水曜日' ]
+        is 4 [ pick 'Thursday', 'пүрэв', '木曜日' ]
+        is 5 [ pick 'Friday', 'баасан', '金曜日' ]
+        is 6 [ pick 'Saturday', 'бямба', '土曜日' ]
+        else [ '' ]
+    ]
+]
+pub fn month_short [int i] str [
+    = match i [
+        is 0 [ pick 'Jan', '1-р сар', '1' ]
+        is 1 [ pick 'Feb', '2-р сар', '2' ]
+        is 2 [ pick 'Mar', '3-р сар', '3' ]
+        is 3 [ pick 'Apr', '4-р сар', '4' ]
+        is 4 [ pick 'May', '5-р сар', '5' ]
+        is 5 [ pick 'Jun', '6-р сар', '6' ]
+        is 6 [ pick 'Jul', '7-р сар', '7' ]
+        is 7 [ pick 'Aug', '8-р сар', '8' ]
+        is 8 [ pick 'Sep', '9-р сар', '9' ]
+        is 9 [ pick 'Oct', '10-р сар', '10' ]
+        is 10 [ pick 'Nov', '11-р сар', '11' ]
+        is 11 [ pick 'Dec', '12-р сар', '12' ]
+        else [ '' ]
+    ]
+]
+pub fn month_long [int i] str [
+    = match i [
+        is 0 [ pick 'January', 'нэгдүгээр сар', '1' ]
+        is 1 [ pick 'February', 'хоёрдугаар сар', '2' ]
+        is 2 [ pick 'March', 'гуравдугаар сар', '3' ]
+        is 3 [ pick 'April', 'дөрөвдүгээр сар', '4' ]
+        is 4 [ pick 'May', 'тавдугаар сар', '5' ]
+        is 5 [ pick 'June', 'зургаадугаар сар', '6' ]
+        is 6 [ pick 'July', 'долоодугаар сар', '7' ]
+        is 7 [ pick 'August', 'наймдугаар сар', '8' ]
+        is 8 [ pick 'September', 'есдүгээр сар', '9' ]
+        is 9 [ pick 'October', 'аравдугаар сар', '10' ]
+        is 10 [ pick 'November', 'арван нэгдүгээр сар', '11' ]
+        is 11 [ pick 'December', 'арван хоёрдугаар сар', '12' ]
+        else [ '' ]
+    ]
+]
+pub fn date_short [int week, int month, int day] str [ = text.fill [pick '~1, ~2 ~3', '~2ын ~3. ~1', '~2月~3日(~1)'], [day_short week], [month_short month], [text.number day] ]
+pub fn date_long [int week, int month, int day] str [ = text.fill [pick '~1, ~2 ~3', '~2ын ~3. ~1', '~2月~3日~1'], [day_long week], [month_long month], [text.number day] ]
+pub fn w_cancel [] str [ = pick 'Cancel', 'Болих', 'キャンセル' ]
+pub fn w_kind [] str [ = pick 'Kind', 'Төрөл', '種類' ]
+pub fn w_writing [] str [ = pick 'Writing', 'Бичих', '執筆' ]
+pub fn w_colors [] str [ = pick 'Colors', 'Өнгө', '配色' ]
+pub fn w_pictures [] str [ = pick 'Pictures', 'Зураг', '画像' ]
+pub fn w_text_files [] str [ = pick 'Notes and text', 'Тэмдэглэл, текст', 'ノートとテキスト' ]
+pub fn w_choose_picture [] str [ = pick 'Choose a picture', 'Зураг сонгох', '画像を選ぶ' ]
+pub fn w_other_picture [] str [ = pick 'Another picture', 'Өөр зураг', '別の画像' ]
+pub fn w_drop_picture [] str [ = pick 'Or drop a picture on Stub.', 'Эсвэл зургаа Stub руу чирээрэй.', '画像をドロップしてもOK。' ]
+pub fn w_looks [] str [ = pick 'Look', 'Харагдац', '外観' ]

@@ -1,0 +1,358 @@
+# Other programs, and what the C library knows about files. Stub asks others
+# for what it seldom needs: a dictionary, a download, a picture it cannot read.
+use './text.zn' as text
+
+extern fn openat [int dir, str path, int flags, int mode] int
+extern fn close [int fd] int
+extern fn read [int fd, ptr int to, long n] int
+extern fn write [int fd, ptr int from, long n] int
+extern fn pipe2 [ptr int ends, int flags] int
+extern fn poll [ptr int list, long n, int wait] int
+extern fn flock [int fd, int what] int
+extern fn dup2 [int from, int to] int
+extern fn fork [] int
+extern fn execvp [str file, ptr str words] int
+extern fn _exit [int code] int
+extern fn waitpid [int pid, ptr int status, int options] int
+extern fn kill [int pid, int number] int
+extern fn getpid [] int
+extern fn getppid [] int
+extern fn prctl [int what, long a, long b, long c, long d] int
+extern fn signal [int number, ptr char action] ptr char
+extern fn lseek [int fd, long by, int from] int
+extern fn readlink [str path, ptr int to, long n] int
+extern fn chmod [str path, int mode] int
+extern fn realpath [str path, ptr char to] str
+extern fn statx [int dir, str path, int flags, int what, ptr int to] int
+extern fn getenv [str name] str
+extern fn setenv [str name, str value, int over] int
+extern fn execv [str file, ptr str words] int
+
+int here = -100
+
+pub fn env [str name] str [
+    str s = getenv name
+    if [not s] [ = null ]
+    if [[str.len s] eq 0] [ = null ]
+    = s
+]
+# Letters that an input method puts together need a language setting that knows
+# them all. Without one SDL falls over at the first.
+pub fn know_letters [] int [
+    str s = env 'LC_ALL'
+    if [not s] [ s = env 'LC_CTYPE' ]
+    if [not s] [ s = env 'LANG' ]
+    if [s] [
+        str low = text.small s
+        if [text.has low, 'utf-8' or text.has low, 'utf8'] [ = 0 ]
+    ]
+    = setenv 'LC_ALL', 'C.UTF-8', 1
+]
+pub fn home [] str [
+    str s = env 'HOME'
+    if [s] [ = s ]
+    = '/tmp'
+]
+# Where a file really is when its name is a link. The caller frees it.
+pub fn real_path [str path] str [
+    str there = realpath path, null
+    if [there] [ = there ]
+    = text.own path
+]
+# Lets the same people read and write the new file as the old one.
+pub fn same_rights [str old, str new] int [
+    ptr int about = sys.alloc 64
+    int mode = -1
+    if [[statx here, old, 0, 2, about] eq 0] [ mode = about[7] band 4095 ]
+    sys.free about
+    if [mode lt 0] [ = 0 ]
+    = chmod new, mode
+]
+pub fn is_folder [str path] bool [
+    int fd = openat here, path, 589824, 0
+    if [fd lt 0] [ = false ]
+    close fd
+    = true
+]
+pub fn size_of [str path] int [
+    int fd = openat here, path, 524288, 0
+    if [fd lt 0] [ = -1 ]
+    int n = lseek fd, 0, 2
+    close fd
+    = n
+]
+# Where this program itself is. The caller frees it.
+pub fn myself [] str [
+    ptr int room = sys.alloc 1100
+    int n = readlink '/proc/self/exe', room, 4096
+    if [n le 0 or n ge 4096] [
+        sys.free room
+        = null
+    ]
+    ptr text.Text t = text.new []
+    text.add_part t, [room as str], 0, n
+    sys.free room
+    str s = text.take t
+    text.free t
+    = s
+]
+pub fn may_run [str path] int [ = chmod path, 493 ]
+
+# ---- Starting -------------------------------------------------------------
+
+ptr str args = null
+int arg_count = 0
+pub fn begin [str program] int [
+    if [not args] [ args = sys.alloc 40 ]
+    args[0] = program
+    args[1] = null
+    arg_count = 1
+    = 0
+]
+pub fn arg [str s] int [
+    if [arg_count ge 38] [ = 0 ]
+    args[arg_count] = s
+    arg_count = arg_count add 1
+    args[arg_count] = null
+    = 0
+]
+pub fn has [str program] bool [
+    str all = env 'PATH'
+    if [not all] [ all = '/usr/local/bin:/usr/bin:/bin' ]
+    int n = str.len all
+    int i = 0
+    while [i lt n] [
+        int end = text.find all, ':', i
+        if [end lt 0] [ end = n ]
+        str file = text.join [text.join [text.part all, i, end], '/'], program
+        int fd = openat here, file, 524288, 0
+        if [fd ge 0] [
+            close fd
+            = true
+        ]
+        i = end add 1
+    ]
+    = false
+]
+# Starts what was put together. It ends with this program unless `alone`.
+fn launch [int input, int output, bool alone] int [
+    int parent = getpid []
+    int none = openat here, '/dev/null', 524290, 0
+    if [input lt 0] [ input = none ]
+    if [output lt 0] [ output = none ]
+    int pid = fork []
+    if [pid eq 0] [
+        if [not alone] [
+            prctl 1, 15, 0, 0, 0
+            if [[getppid []] ne parent] [ _exit 1 ]
+        ]
+        signal 13, null
+        dup2 input, 0
+        dup2 output, 1
+        dup2 none, 2
+        int first = 3
+        while [first lt 256] [
+            close first
+            first = first add 1
+        ]
+        execvp args[0], args
+        _exit 127
+    ]
+    close none
+    = pid
+]
+pub int input = -1
+pub int output = -1
+ptr int ends = null
+# Starts it with a pipe in, a pipe out, or both.
+pub fn start [bool in, bool out] int [
+    if [not ends] [ ends = sys.alloc 4 ]
+    # A pipe that nobody reads any more is an answer and not the end of us.
+    signal 13, [ignore []]
+    int child_in = -1
+    int child_out = -1
+    input = -1
+    output = -1
+    if [in] [
+        if [[pipe2 ends, 524288] ne 0] [ = -1 ]
+        child_in = ends[0]
+        input = ends[1]
+    ]
+    if [out] [
+        if [[pipe2 ends, 524288] ne 0] [ = -1 ]
+        output = ends[0]
+        child_out = ends[1]
+    ]
+    int pid = launch child_in, child_out, false
+    if [child_in ge 0] [ close child_in ]
+    if [child_out ge 0] [ close child_out ]
+    = pid
+]
+struct Address [
+    ptr char at
+]
+fn ignore [] ptr char [
+    ptr Address box = sys.alloc 1
+    box[0].at = null
+    ptr int w = box as ptr int
+    w[0] = 1
+    ptr char one = box[0].at
+    sys.free box
+    = one
+]
+pub fn shut [int fd] int [
+    if [fd ge 0] [ close fd ]
+    = 0
+]
+pub int code = 0
+ptr int status = null
+# Has it ended? Then `code` is what it said, 0 when all went well.
+pub fn ended [int pid, bool wait] bool [
+    if [not status] [ status = sys.alloc 2 ]
+    int flags = 1
+    if [wait] [ flags = 0 ]
+    int k = waitpid pid, status, flags
+    if [k eq 0] [ = false ]
+    code = 1
+    if [k eq pid] [
+        code = [status[0] shr 8] band 255
+        if [[status[0] band 127] ne 0] [ code = 128 ]
+    ]
+    = true
+]
+pub fn stop [int pid] int [
+    if [pid le 0] [ = 0 ]
+    kill pid, 15
+    = [ended pid, true] as int
+]
+ptr int asked = null
+pub fn ready [int fd, int ms] bool [
+    if [not asked] [ asked = sys.alloc 2 ]
+    asked[0] = fd
+    asked[1] = 1
+    = [poll asked, 1, ms] gt 0
+]
+pub fn send [int fd, str s] bool [
+    int n = str.len s
+    int done = 0
+    while [done lt n] [
+        int k = write fd, [text.further [s as ptr int], done], [n sub done]
+        if [k le 0] [ = false ]
+        done = done add k
+    ]
+    = true
+]
+ptr int chunk = null
+# What comes out now, up to 4096 bytes, added to t. Less than 1 at the end.
+pub fn take [int fd, ptr text.Text t] int [
+    if [not chunk] [ chunk = sys.alloc 1025 ]
+    int k = read fd, chunk, 4096
+    if [k gt 0] [ text.add_part t, [chunk as str], 0, k ]
+    = k
+]
+# All bytes of a file, or null when it cannot be read or is huge.
+pub fn read_file [str path] ptr text.Text [
+    int n = size_of path
+    if [n lt 0 or n gt 50000000 or [is_folder path]] [ = null ]
+    int fd = openat here, path, 524288, 0
+    if [fd lt 0] [ = null ]
+    ptr text.Text t = text.new []
+    while [[take fd, t] gt 0] [ ]
+    close fd
+    = t
+]
+# Runs it to its end and gives back what it said, or null after this long.
+pub fn answer [int patience] str [
+    int pid = start false, true
+    if [pid lt 0] [ = null ]
+    int fd = output
+    ptr text.Text t = text.new []
+    bool late = false
+    while [not late] [
+        if [not [ready fd, patience]] [ late = true ]
+        else [ if [[take fd, t] le 0] [ break ] ]
+    ]
+    close fd
+    if [late] [
+        stop pid
+        code = 124
+    ] else [ ended pid, true ]
+    str s = text.take t
+    text.free t
+    if [late] [
+        sys.free s
+        = null
+    ]
+    = s
+]
+# Turns into another program, this one again after an update.
+pub fn become [str file] int [
+    begin file
+    = execv file, args
+]
+
+pub fn is_absolute [str path] bool [ = [text.byte path, 0] eq 47 ]
+
+# Starting when the person signs in.
+pub fn autostart [bool on] int [
+    str base = env 'XDG_CONFIG_HOME'
+    if [not base] [ base = text.join [home []], '/.config' ]
+    str dir = text.own [text.join base, '/autostart']
+    str file = text.join dir, '/stub.desktop'
+    if [not on] [
+        fs.remove file
+        sys.free dir
+        = 0
+    ]
+    fs.mkdir base
+    fs.mkdir dir
+    str me = myself []
+    fs.write_text file, [text.fill '[Desktop Entry]\nType=Application\nName=Stub\nExec="~1"\nIcon=stub\nX-GNOME-Autostart-enabled=true\n', me, '', '']
+    sys.free me
+    sys.free dir
+    = 0
+]
+# ---- One at a time --------------------------------------------------------
+
+int lock_fd = -1
+# True when no other Stub uses this folder.
+pub fn lock [str file] bool [
+    lock_fd = openat here, file, 524354, 384
+    if [lock_fd lt 0] [ = true ]
+    if [[flock lock_fd, 6] eq 0] [ = true ]
+    close lock_fd
+    lock_fd = -1
+    = false
+]
+
+# ---- Windows that can be seen through -------------------------------------
+
+link 'X11'
+extern fn XOpenDisplay [str name] ptr char
+extern fn XCloseDisplay [ptr char d] int
+extern fn XDefaultScreen [ptr char d] int
+extern fn XInternAtom [ptr char d, str name, int only_if] int
+extern fn XGetSelectionOwner [ptr char d, long what] int
+# Does something here mix the windows, so that corners can be round?
+pub fn mixes [] bool [
+    ptr char d = XOpenDisplay null
+    if [not d] [ = false ]
+    int name = XInternAtom d, [text.join '_NET_WM_CM_S', [text.number [XDefaultScreen d]]], 0
+    bool yes = [XGetSelectionOwner d, name] ne 0
+    XCloseDisplay d
+    = yes
+]
+extern fn XMatchVisualInfo [ptr char d, int screen, int depth, int kind, ptr int found] int
+# SDL only makes a window that can be seen through for the graphics card. For
+# one that the processor draws it has to be told how. Before SDL starts.
+pub fn see_through [] int [
+    str name = 'SDL_VIDEO_X11_WINDOW_VISUALID'
+    if [env name] [ = 0 ]
+    ptr char d = XOpenDisplay null
+    if [not d] [ = 0 ]
+    ptr int found = sys.alloc 16
+    if [[XMatchVisualInfo d, [XDefaultScreen d], 32, 4, found] ne 0] [ setenv name, [text.number found[2]], 1 ]
+    sys.free found
+    XCloseDisplay d
+    = 0
+]

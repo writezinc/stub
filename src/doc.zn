@@ -1,0 +1,894 @@
+# The note on the page: a list of paragraphs, a caret and a selection. Every
+# byte of a paragraph is one number with its style and its link.
+use './text.zn' as text
+use 'rve' only [prose_free, prose_new, text_words]
+
+pub int p = 0
+pub int h1 = 1
+pub int h2 = 2
+pub int h3 = 3
+pub int ul = 4
+pub int ol = 5
+pub int todo = 6
+pub int quote = 7
+pub int pre = 8
+pub int hr = 9
+pub int cell = 10
+
+pub int bold = 256
+pub int italic = 512
+pub int strike = 1024
+pub int mark = 2048
+pub int code = 4096
+pub int styles = 7936
+# The number of a link, from 1, stands above bit 16.
+pub int link_shift = 16
+
+pub struct Para [
+    pub int kind
+    pub bool done
+    # A cell that begins a row is 1, one that begins a table 2.
+    pub int first
+    pub ptr int data
+    pub int n
+    int room
+    # What the page knows about it.
+    pub int prose
+    pub bool fresh
+    pub float x
+    pub float y
+    pub float w
+    pub float h
+    pub float tx
+    pub float ty
+    pub float th
+    pub int words
+    pub bool counted
+    pub bool gone
+    pub int checked
+    pub float fade_from
+    pub float fade_to
+    pub int fade_at
+    # A run of bytes that the dictionary does not know, by number.
+    pub int spelled
+    # How far in a line of a list stands: 0 to 3.
+    pub int deep
+    # What a file says here and the page does not show, as the number of a
+    # link, or 0: the language of code, the number a list begins with, another
+    # sign than - for an item, more than ### for a heading.
+    pub int info
+]
+pub ptr Para list = null
+pub int count = 0
+int room = 0
+
+# The caret, and the other end of what is selected.
+pub int cp = 0
+pub int cb = 0
+pub int ap = 0
+pub int ab = 0
+
+pub ptr str links = null
+pub int link_count = 0
+int link_room = 0
+# Goes up with every change.
+pub int version = 1
+
+fn blank [int kind] Para [ = Para [kind, false, 0, null, 0, 0, 0, false, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0, false, false, 0, 1.0, 1.0, 0, 0, 0, 0] ]
+
+fn drop_para [int i] int [
+    if [list[i].data] [ sys.free list[i].data ]
+    if [list[i].prose ne 0] [ prose_free list[i].prose ]
+    = 0
+]
+pub fn clear [] int [
+    int i = 0
+    while [i lt count] [
+        drop_para i
+        i = i add 1
+    ]
+    count = 0
+    i = 0
+    while [i lt link_count] [
+        sys.free links[i]
+        i = i add 1
+    ]
+    link_count = 0
+    cp = 0
+    cb = 0
+    ap = 0
+    ab = 0
+    version = version add 1
+    = 0
+]
+
+pub fn insert_para [int at, int kind] int [
+    if [count eq room] [
+        int more = room mul 2 add 32
+        ptr Para next = sys.alloc more
+        int i = 0
+        while [i lt count] [
+            next[i] = list[i]
+            i = i add 1
+        ]
+        if [list] [ sys.free list ]
+        list = next
+        room = more
+    ]
+    int k = count
+    while [k gt at] [
+        list[k] = list[k sub 1]
+        k = k sub 1
+    ]
+    list[at] = blank kind
+    count = count add 1
+    version = version add 1
+    = at
+]
+pub fn remove_paras [int at, int n] int [
+    int i = at
+    while [i lt at add n] [
+        drop_para i
+        i = i add 1
+    ]
+    i = at
+    while [i add n lt count] [
+        list[i] = list[i add n]
+        i = i add 1
+    ]
+    count = count sub n
+    version = version add 1
+    = n
+]
+pub fn stale [int i] int [
+    list[i].fresh = false
+    list[i].counted = false
+    version = version add 1
+    = 0
+]
+pub fn set_kind [int i, int kind] int [
+    if [list[i].kind ne kind] [ list[i].info = 0 ]
+    list[i].kind = kind
+    list[i].done = false
+    if [not is_list kind] [ list[i].deep = 0 ]
+    list[i].first = 0
+    = stale i
+]
+
+pub fn link_of [str url] int [
+    int i = 0
+    while [i lt link_count] [
+        if [str.eq links[i], url] [ = i add 1 ]
+        i = i add 1
+    ]
+    if [link_count ge 32000] [ = 0 ]
+    if [link_count eq link_room] [
+        int more = link_room mul 2 add 16
+        ptr str next = sys.alloc more
+        i = 0
+        while [i lt link_count] [
+            next[i] = links[i]
+            i = i add 1
+        ]
+        if [links] [ sys.free links ]
+        links = next
+        link_room = more
+    ]
+    links[link_count] = text.own url
+    link_count = link_count add 1
+    = link_count
+]
+
+# Makes a gap of n bytes, or takes bytes away.
+fn open_gap [int i, int at, int n] int [
+    int want = list[i].n add n
+    if [want gt list[i].room] [
+        int more = want add [want div 2] add 16
+        ptr int data = sys.alloc more
+        int k = 0
+        while [k lt list[i].n] [
+            data[k] = list[i].data[k]
+            k = k add 1
+        ]
+        if [list[i].data] [ sys.free list[i].data ]
+        list[i].data = data
+        list[i].room = more
+    ]
+    ptr int d = list[i].data
+    int k = list[i].n sub 1
+    while [k ge at] [
+        d[k add n] = d[k]
+        k = k sub 1
+    ]
+    list[i].n = want
+    = stale i
+]
+pub fn cut [int i, int from, int to] int [
+    if [to gt list[i].n] [ to = list[i].n ]
+    if [from ge to] [ = 0 ]
+    ptr int d = list[i].data
+    int k = to
+    while [k lt list[i].n] [
+        d[k sub [to sub from]] = d[k]
+        k = k add 1
+    ]
+    list[i].n = list[i].n sub [to sub from]
+    = stale i
+]
+# Puts text in with one look. Control codes other than a tab stay out.
+pub fn put [int i, int at, str s, int look] int [
+    int n = str.len s
+    if [n eq 0] [ = 0 ]
+    open_gap i, at, n
+    int k = 0
+    int made = 0
+    ptr int d = list[i].data
+    while [k lt n] [
+        int c = text.byte s, k
+        if [c ge 32 or c eq 9 or c eq 10] [
+            d[at add made] = c bor look
+            made = made add 1
+        ]
+        k = k add 1
+    ]
+    if [made lt n] [ cut i, [at add made], [at add n] ]
+    = made
+]
+pub fn words_of [int i, int from, int to] str [
+    ptr text.Text t = text.new []
+    int k = from
+    while [k lt to] [
+        text.put t, list[i].data[k]
+        k = k add 1
+    ]
+    str s = text.take t
+    text.free t
+    = text.temp s
+]
+pub fn all_of [int i] str [ = words_of i, 0, list[i].n ]
+pub fn byte [int i, int at] int [
+    if [at lt 0 or at ge list[i].n] [ = 0 ]
+    = list[i].data[at] band 255
+]
+pub fn is_list [int kind] bool [ = kind eq ul or kind eq ol or kind eq todo ]
+pub fn is_head [int kind] bool [ = kind ge h1 and kind le h3 ]
+pub fn empty [int i] bool [ = list[i].n eq 0 and list[i].kind ne hr ]
+
+# ---- Tables ---------------------------------------------------------------
+
+pub fn table_start [int i] int [
+    while [i gt 0 and list[i].first ne 2] [ i = i sub 1 ]
+    = i
+]
+pub fn table_end [int i] int [
+    i = i add 1
+    while [i lt count] [
+        if [list[i].kind ne cell or list[i].first eq 2] [ = i ]
+        i = i add 1
+    ]
+    = i
+]
+pub fn columns [int i] int [
+    int a = table_start i
+    int k = a add 1
+    while [k lt count] [
+        if [list[k].kind ne cell or list[k].first ne 0] [ = k sub a ]
+        k = k add 1
+    ]
+    = k sub a
+]
+pub fn cell_at [int start, int row, int col] int [ = start add [row mul [columns start]] add col ]
+pub fn rows [int i] int [ = [[table_end i] sub [table_start i]] div [columns i] ]
+pub fn insert_cell [int at, int first] int [
+    insert_para at, cell
+    list[at].first = first
+    = at
+]
+
+# ---- The caret ------------------------------------------------------------
+
+pub fn put_caret [int i, int b] int [
+    if [i ge count] [ i = count sub 1 ]
+    if [i lt 0] [ i = 0 ]
+    cp = i
+    cb = b
+    if [count gt 0] [
+        if [cb gt list[i].n] [ cb = list[i].n ]
+        # Never in the middle of a letter.
+        while [cb gt 0 and cb lt list[i].n] [
+            if [[list[i].data[cb] band 192] ne 128] [ break ]
+            cb = cb sub 1
+        ]
+    ]
+    ap = cp
+    ab = cb
+    = 0
+]
+pub fn selected [] bool [ = ap ne cp or ab ne cb ]
+pub int from_p = 0
+pub int from_b = 0
+pub int to_p = 0
+pub int to_b = 0
+# Puts both ends of what is selected in their order.
+pub fn order [] int [
+    if [ap lt cp or [ap eq cp and ab le cb]] [
+        from_p = ap
+        from_b = ab
+        to_p = cp
+        to_b = cb
+    ] else [
+        from_p = cp
+        from_b = cb
+        to_p = ap
+        to_b = ab
+    ]
+    = 0
+]
+# The part of a paragraph that is selected: `part_from` and `part_to`.
+pub int part_from = 0
+pub int part_to = 0
+pub fn part [int i] bool [
+    order []
+    if [i lt from_p or i gt to_p] [ = false ]
+    part_from = 0
+    part_to = list[i].n
+    if [i eq from_p] [ part_from = from_b ]
+    if [i eq to_p] [ part_to = to_b ]
+    = true
+]
+
+# Joins what is selected into one place, and leaves the caret there.
+pub fn delete_selected [] bool [
+    if [not selected []] [ = false ]
+    order []
+    int a = from_p
+    int b = to_p
+    int at = from_b
+    if [a eq b] [
+        cut a, from_b, to_b
+        put_caret a, at
+        = true
+    ]
+    bool open_a = list[a].kind ne cell and list[a].kind ne hr
+    bool open_b = list[b].kind ne cell and list[b].kind ne hr
+    cut a, from_b, list[a].n
+    cut b, 0, to_b
+    # Tables that are not selected whole keep their cells.
+    int i = b sub 1
+    while [i gt a] [
+        if [list[i].kind eq cell] [
+            int s = table_start i
+            int e = table_end i
+            if [s gt a and e le b] [
+                remove_paras s, [e sub s]
+                b = b sub [e sub s]
+                i = s sub 1
+                continue
+            ]
+            cut i, 0, list[i].n
+        ] else [
+            remove_paras i, 1
+            b = b sub 1
+        ]
+        i = i sub 1
+    ]
+    if [open_a and open_b and b eq a add 1] [
+        take_over a, b
+        remove_paras b, 1
+    ]
+    put_caret a, at
+    = true
+]
+# Code has no looks and no links, whatever comes into it.
+fn allowed [int i] int [
+    if [list[i].kind eq pre] [ = 255 ]
+    = -1
+]
+# Adds the text of paragraph b at the end of a.
+pub fn take_over [int a, int b] int [
+    int n = list[a].n
+    int m = list[b].n
+    if [m eq 0] [ = 0 ]
+    open_gap a, n, m
+    int k = 0
+    while [k lt m] [
+        list[a].data[n add k] = list[b].data[k] band [allowed a]
+        k = k add 1
+    ]
+    = 0
+]
+# Ends a paragraph here; the rest goes to a new one of this kind.
+pub fn split [int i, int at, int kind] int [
+    insert_para [i add 1], kind
+    if [is_list kind] [
+        list[i add 1].deep = list[i].deep
+        if [kind eq ul] [ list[i add 1].info = list[i].info ]
+    ]
+    int m = list[i].n sub at
+    if [m gt 0] [
+        open_gap [i add 1], 0, m
+        int k = 0
+        while [k lt m] [
+            list[i add 1].data[k] = list[i].data[at add k]
+            k = k add 1
+        ]
+        cut i, at, list[i].n
+    ]
+    = i add 1
+]
+
+# ---- Lists in lists ------------------------------------------------------
+
+pub int deepest = 3
+# How far in line i may stand: one more than the line of a list above it.
+pub fn deep_room [int i] int [
+    if [i eq 0] [ = 0 ]
+    if [not is_list list[i sub 1].kind] [ = 0 ]
+    if [list[i sub 1].deep ge deepest] [ = deepest ]
+    = list[i sub 1].deep add 1
+]
+# After any change no line stands further in than it may.
+pub fn settle [] int [
+    int i = 0
+    while [i lt count] [
+        if [list[i].deep gt 0] [
+            int most = 0
+            if [is_list list[i].kind] [ most = deep_room i ]
+            if [list[i].deep gt most] [
+                list[i].deep = most
+                version = version add 1
+            ]
+        ]
+        i = i add 1
+    ]
+    = 0
+]
+# Moves what is selected in or out. False when there was nothing to move.
+pub fn step_in [int by] bool [
+    order []
+    bool any = false
+    int i = from_p
+    while [i le to_p] [
+        int want = list[i].deep add by
+        if [is_list list[i].kind and want ge 0 and want le [deep_room i]] [
+            list[i].deep = want
+            any = true
+        ]
+        i = i add 1
+    ]
+    if [not any] [ = false ]
+    version = version add 1
+    settle []
+    = true
+]
+
+# The number in front of line i.
+pub fn number_of [int i] int [
+    int n = 1
+    int first = i
+    int deep = list[i].deep
+    while [i gt 0] [
+        i = i sub 1
+        if [not is_list list[i].kind or list[i].deep lt deep] [ break ]
+        if [list[i].deep gt deep] [ continue ]
+        if [list[i].kind ne ol] [ break ]
+        n = n add 1
+        first = i
+    ]
+    if [list[first].kind eq ol and list[first].info ne 0] [ n = n sub 1 add [text.int_at [url list[first].info], 0] ]
+    = n
+]
+
+# ---- Moving lines --------------------------------------------------------
+
+# Takes line i out and puts it where line `to` is.
+fn carry [int i, int to] int [
+    Para one = list[i]
+    while [i lt to] [
+        list[i] = list[i add 1]
+        i = i add 1
+    ]
+    while [i gt to] [
+        list[i] = list[i sub 1]
+        i = i sub 1
+    ]
+    list[to] = one
+    = 0
+]
+# Moves the selected lines over the one before or after them. A table moves
+# whole, and is moved over whole.
+pub fn move_lines [int way] bool [
+    order []
+    int a = from_p
+    int z = to_p
+    if [list[a].kind eq cell] [ a = table_start a ]
+    if [list[z].kind eq cell] [ z = [table_end z] sub 1 ]
+    int n = 1
+    if [way lt 0] [
+        if [a eq 0] [ = false ]
+        if [list[a sub 1].kind eq cell] [ n = a sub [table_start [a sub 1]] ]
+        int k = 0
+        while [k lt n] [
+            carry [a sub 1 sub k], [z sub k]
+            k = k add 1
+        ]
+        n = 0 sub n
+    ] else [
+        if [z add 1 ge count] [ = false ]
+        if [list[z add 1].kind eq cell] [ n = [table_end [z add 1]] sub [z add 1] ]
+        int k = 0
+        while [k lt n] [
+            carry [z add 1 add k], [a add k]
+            k = k add 1
+        ]
+    ]
+    cp = cp add n
+    ap = ap add n
+    version = version add 1
+    settle []
+    = true
+]
+
+# ---- Styles ---------------------------------------------------------------
+
+# What a letter typed here would look like: as the one before it.
+pub fn look_at [int i, int at] int [
+    if [list[i].n eq 0] [ = 0 ]
+    int look = 0
+    if [at gt 0] [ look = list[i].data[at sub 1] ]
+    else [ look = list[i].data[0] band 65535 ]
+    # A link does not grow at its end.
+    int link = look shr link_shift
+    if [link ne 0] [
+        int next = 0
+        if [at lt list[i].n] [ next = list[i].data[at] shr link_shift ]
+        if [next ne link] [ look = look band 65535 ]
+    ]
+    = look band [0 sub 256]
+]
+# Is all of the selection in this style?
+pub fn all_in [int style] bool [
+    order []
+    bool any = false
+    int i = from_p
+    int a = from_p
+    int z = to_p
+    while [i le z] [
+        part i
+        int k = part_from
+        if [list[i].kind eq pre] [ k = part_to ]
+        while [k lt part_to] [
+            any = true
+            if [[list[i].data[k] band style] eq 0] [ = false ]
+            k = k add 1
+        ]
+        i = i add 1
+    ]
+    = any
+]
+pub fn set_style [int style, bool on] int [
+    order []
+    int i = from_p
+    int z = to_p
+    while [i le z] [
+        part i
+        int k = part_from
+        if [list[i].kind eq pre] [ k = part_to ]
+        while [k lt part_to] [
+            if [on] [ list[i].data[k] = list[i].data[k] bor style ]
+            else [ list[i].data[k] = [list[i].data[k] bor style] bxor style ]
+            k = k add 1
+        ]
+        stale i
+        i = i add 1
+    ]
+    = 0
+]
+pub fn set_link [int i, int from, int to, int link] int [
+    int k = from
+    while [k lt to] [
+        list[i].data[k] = [list[i].data[k] band 65535] bor [link shl link_shift]
+        k = k add 1
+    ]
+    = stale i
+]
+# The link that a caret touches, and where it begins and ends.
+pub int link_from = 0
+pub int link_to = 0
+pub fn link_at [int i, int at] int [
+    if [i lt 0 or i ge count] [ = 0 ]
+    int n = list[i].n
+    int link = 0
+    if [at lt n] [ link = list[i].data[at] shr link_shift ]
+    if [link eq 0 and at gt 0 and at le n] [
+        link = list[i].data[at sub 1] shr link_shift
+        at = at sub 1
+    ]
+    if [link eq 0] [ = 0 ]
+    link_from = at
+    link_to = at
+    while [link_from gt 0] [
+        if [[list[i].data[link_from sub 1] shr link_shift] ne link] [ break ]
+        link_from = link_from sub 1
+    ]
+    while [link_to lt n] [
+        if [[list[i].data[link_to] shr link_shift] ne link] [ break ]
+        link_to = link_to add 1
+    ]
+    = link
+]
+pub fn url [int link] str [
+    if [link lt 1 or link gt link_count] [ = '' ]
+    = links[link sub 1]
+]
+
+# ---- As one string --------------------------------------------------------
+
+# A paragraph is a letter for its kind, its text and a new line. Inside of the
+# text 5 is one step in, 6 and a word and 3 its info, 1 and a letter is a style, 2 and an address and 3 begin a link, 4 ends
+# it, and 11 is a new line of its own.
+str letters = 'p123uotqc-N'
+fn letter [int i] int [
+    int kind = list[i].kind
+    if [kind eq todo and list[i].done] [ = 120 ]
+    if [kind eq cell] [
+        if [list[i].first eq 1] [ = 82 ]
+        if [list[i].first eq 2] [ = 84 ]
+    ]
+    = text.byte letters, kind
+]
+pub fn write_part [ptr text.Text t, int i, int from, int to] int [
+    text.put t, [letter i]
+    int deep = list[i].deep
+    while [deep gt 0] [
+        text.put t, 5
+        deep = deep sub 1
+    ]
+    if [list[i].info ne 0] [
+        text.put t, 6
+        text.add t, [url list[i].info]
+        text.put t, 3
+    ]
+    int look = 0
+    int k = from
+    while [k lt to] [
+        int v = list[i].data[k]
+        if [[v shr link_shift] ne [look shr link_shift]] [
+            if [[look shr link_shift] ne 0] [ text.put t, 4 ]
+            if [[v shr link_shift] ne 0] [
+                text.put t, 2
+                text.add t, [url [v shr link_shift]]
+                text.put t, 3
+            ]
+        ]
+        if [[v band styles] ne [look band styles]] [
+            text.put t, 1
+            text.put t, [64 bor [[v band styles] shr 8]]
+        ]
+        look = v
+        int c = v band 255
+        if [c eq 10] [ c = 11 ]
+        text.put t, c
+        k = k add 1
+    ]
+    if [[look shr link_shift] ne 0] [ text.put t, 4 ]
+    if [[look band styles] ne 0] [
+        text.put t, 1
+        text.put t, 64
+    ]
+    = text.put t, 10
+]
+pub fn write [] str [
+    ptr text.Text t = text.new []
+    int i = 0
+    while [i lt count] [
+        write_part t, i, 0, list[i].n
+        i = i add 1
+    ]
+    str s = text.take t
+    text.free t
+    = s
+]
+# Reads paragraphs from a string and puts them before this one. How many?
+pub fn read_at [int at, str s] int [
+    int n = str.len s
+    int i = 0
+    int made = 0
+    while [i lt n] [
+        int c = text.byte s, i
+        int kind = 0
+        int first = 0
+        bool done = false
+        if [c eq 120] [
+            kind = todo
+            done = true
+        ]
+        if [c eq 82 or c eq 84 or c eq 78] [
+            kind = cell
+            if [c eq 82] [ first = 1 ]
+            if [c eq 84] [ first = 2 ]
+        ]
+        int k = 0
+        while [k lt 10] [
+            if [[text.byte letters, k] eq c] [ kind = k ]
+            k = k add 1
+        ]
+        i = i add 1
+        int deep = 0
+        while [[text.byte s, i] eq 5] [
+            deep = deep add 1
+            i = i add 1
+        ]
+        int info = 0
+        if [[text.byte s, i] eq 6] [
+            int to = i add 1
+            while [to lt n and [text.byte s, to] ne 3] [ to = to add 1 ]
+            str name = str.slice s, [i add 1], to
+            info = link_of name
+            sys.free name
+            i = to add 1
+        ]
+        int end = i
+        while [end lt n and [text.byte s, end] ne 10] [ end = end add 1 ]
+        insert_para [at add made], kind
+        if [is_list kind and deep le deepest] [ list[at add made].deep = deep ]
+        list[at add made].first = first
+        list[at add made].done = done
+        list[at add made].info = info
+        if [end gt i] [
+            ptr int d = sys.alloc [end sub i]
+            int look = 0
+            int m = 0
+            while [i lt end] [
+                c = text.byte s, i
+                if [c eq 1] [
+                    look = [look band [0 sub 65536]] bor [[[text.byte s, [i add 1]] band 31] shl 8]
+                    i = i add 2
+                    continue
+                ]
+                if [c eq 2] [
+                    int to = i add 1
+                    while [to lt end and [text.byte s, to] ne 3] [ to = to add 1 ]
+                    str address = str.slice s, [i add 1], to
+                    look = [look band 65535] bor [[link_of address] shl link_shift]
+                    sys.free address
+                    i = to add 1
+                    continue
+                ]
+                if [c eq 4] [
+                    look = look band 65535
+                    i = i add 1
+                    continue
+                ]
+                if [c eq 11] [ c = 10 ]
+                d[m] = c bor look
+                m = m add 1
+                i = i add 1
+            ]
+            list[at add made].data = d
+            list[at add made].room = m
+            list[at add made].n = m
+        ]
+        i = end add 1
+        made = made add 1
+    ]
+    = made
+]
+pub fn read [str s] int [
+    clear []
+    read_at 0, s
+    if [count eq 0] [ insert_para 0, h1 ]
+    put_caret 0, 0
+    = count
+]
+
+# ---- What it says ---------------------------------------------------------
+
+pub fn words [] int [
+    int all = 0
+    int i = 0
+    while [i lt count] [
+        if [not list[i].counted] [
+            list[i].words = 0
+            if [list[i].n gt 0] [ list[i].words = text_words [all_of i] ]
+            list[i].counted = true
+        ]
+        all = all add list[i].words
+        i = i add 1
+    ]
+    = all
+]
+# The words alone. Paragraphs have an empty line between them, items do not,
+# and the cells of a row a tab.
+pub fn plain [bool picked] str [
+    ptr text.Text t = text.new []
+    int i = 0
+    int z = count sub 1
+    int start = 0
+    if [picked] [
+        order []
+        start = from_p
+        z = to_p
+    ]
+    i = start
+    while [i le z] [
+        if [i gt start] [
+            int k = list[i].kind
+            if [k eq cell and list[i].first eq 0] [ text.put t, 9 ]
+            else [
+                text.put t, 10
+                bool same = [is_list k and is_list list[i sub 1].kind] or [k eq cell and list[i sub 1].kind eq cell]
+                if [not same] [ text.put t, 10 ]
+            ]
+        ]
+        int deep = list[i].deep
+        while [deep gt 0] [
+            text.put t, 9
+            deep = deep sub 1
+        ]
+        int from = 0
+        int to = list[i].n
+        if [picked] [
+            part i
+            from = part_from
+            to = part_to
+        ]
+        while [from lt to] [
+            text.put t, list[i].data[from]
+            from = from add 1
+        ]
+        i = i add 1
+    ]
+    str s = text.take t
+    text.free t
+    = s
+]
+
+# What is selected, as a string to put somewhere else.
+pub fn write_selected [] str [
+    ptr text.Text t = text.new []
+    order []
+    int i = from_p
+    int z = to_p
+    # Words out of one cell are words, and no table.
+    if [i eq z and list[i].kind eq cell] [
+        write_part t, i, from_b, to_b
+        str one = text.take t
+        text.free t
+        str line = str.concat 'p', [text.part one, 1, [str.len one]]
+        sys.free one
+        = line
+    ]
+    # Of a table all rows that are touched, with nothing in the cells that are
+    # not selected.
+    if [list[i].kind eq cell] [ while [list[i].first eq 0] [ i = i sub 1 ] ]
+    if [list[z].kind eq cell] [
+        while [z add 1 lt count] [
+            if [list[z add 1].kind ne cell or list[z add 1].first ne 0] [ break ]
+            z = z add 1
+        ]
+    ]
+    int start = i
+    while [i le z] [
+        int first = list[i].first
+        if [i eq start and first eq 1] [ list[i].first = 2 ]
+        if [part i] [ write_part t, i, part_from, part_to ] else [ write_part t, i, 0, 0 ]
+        list[i].first = first
+        i = i add 1
+    ]
+    str s = text.take t
+    text.free t
+    = s
+]
+# Puts the text of paragraph b into a at this byte, with its looks.
+pub fn put_from [int a, int at, int b] int [
+    int m = list[b].n
+    if [m eq 0] [ = 0 ]
+    open_gap a, at, m
+    int k = 0
+    while [k lt m] [
+        list[a].data[at add k] = list[b].data[k] band [allowed a]
+        k = k add 1
+    ]
+    = m
+]

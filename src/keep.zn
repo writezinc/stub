@@ -1,0 +1,873 @@
+# Writing a note back to the file it came from. Only what changed is written
+# anew. All else stays byte for byte as the file has it, also what Stub would
+# write in another way or cannot show.
+use './text.zn' as text
+use './doc.zn' as doc
+use './mark.zn' as mark
+
+# The paragraphs of a note, as far as this has to know them.
+struct Side [
+    int count
+    # Two numbers for each that say which words it has.
+    ptr int sums
+    ptr int kinds
+    ptr int deeps
+    # What stands in front of an item of a list with numbers, or 0.
+    ptr int numbers
+    # The first paragraph after the table that begins here, or the next one.
+    ptr int ends
+    # How many columns the table has that begins here.
+    ptr int wide
+    # All of it as a file, and where in that each one begins.
+    str out
+    ptr int at
+]
+fn ints [int n] ptr int [
+    ptr int list = sys.alloc [n add 1]
+    = list
+]
+fn side [] Side [
+    int n = doc.count
+    Side s = Side [n, [ints [n mul 2]], [ints n], [ints n], [ints n], [ints n], [ints n], null, null]
+    ptr int counts = sys.alloc 16
+    ptr text.Text t = text.new []
+    int d = 0
+    while [d lt 16] [
+        counts[d] = 0
+        d = d add 1
+    ]
+    int i = 0
+    while [i lt n] [
+        text.clear t
+        doc.write_part t, i, 0, doc.list[i].n
+        str line = text.peek t
+        int a = 7
+        int b = t[0].n
+        int k = 0
+        while [k lt t[0].n] [
+            int c = text.byte line, k
+            a = [a mul 131 add c] mod 16000057
+            b = [b mul 127 add c] mod 15999989
+            k = k add 1
+        ]
+        s.sums[i mul 2] = a
+        s.sums[i mul 2 add 1] = b
+        int kind = doc.list[i].kind
+        int deep = doc.list[i].deep
+        s.kinds[i] = kind
+        s.deeps[i] = deep
+        s.numbers[i] = 0
+        d = 0
+        if [doc.is_list kind] [ d = deep add 1 ]
+        while [d lt 16] [
+            counts[d] = 0
+            d = d add 1
+        ]
+        if [doc.is_list kind] [
+            if [kind ne doc.ol] [ counts[deep] = 0 ]
+            else [
+                if [counts[deep] eq 0 and doc.list[i].info ne 0] [ counts[deep] = text.int_at [doc.url doc.list[i].info], 0 ]
+                else [ counts[deep] = counts[deep] add 1 ]
+                s.numbers[i] = counts[deep]
+            ]
+        ]
+        i = i add 1
+    ]
+    i = 0
+    while [i lt n] [
+        int end = i add 1
+        if [s.kinds[i] eq doc.cell] [ while [end lt n and doc.list[end].kind eq doc.cell and doc.list[end].first ne 2] [ end = end add 1 ] ]
+        int wide = 0
+        if [s.kinds[i] eq doc.cell] [ wide = doc.columns i ]
+        while [i lt end] [
+            s.wide[i] = wide
+            s.ends[i] = end
+            i = i add 1
+        ]
+    ]
+    text.free t
+    sys.free counts
+    = s
+]
+fn drop_side [Side s] int [
+    sys.free s.sums
+    sys.free s.kinds
+    sys.free s.deeps
+    sys.free s.numbers
+    sys.free s.ends
+    sys.free s.wide
+    if [s.out] [ sys.free s.out ]
+    if [s.at] [ sys.free s.at ]
+    = 0
+]
+
+# The note on the page as a whole file, and where each paragraph begins in it.
+pub fn whole [bool md] str [
+    if [md] [ = mark.to_markdown [] ]
+    ptr text.Text t = text.new []
+    int i = 0
+    while [i lt doc.count] [
+        int kind = doc.list[i].kind
+        if [i gt 0] [
+            if [kind eq doc.cell and doc.list[i].first eq 0] [ text.put t, 9 ]
+            else [
+                text.put t, 10
+                int before = doc.list[i sub 1].kind
+                bool same = [doc.is_list kind and doc.is_list before] or [kind eq doc.cell and before eq doc.cell]
+                if [not same] [ text.put t, 10 ]
+            ]
+        ]
+        mark.note_place i, t[0].n
+        int k = 0
+        while [k lt doc.list[i].deep] [
+            text.put t, 9
+            k = k add 1
+        ]
+        k = 0
+        while [k lt doc.list[i].n] [
+            text.put t, doc.list[i].data[k]
+            k = k add 1
+        ]
+        i = i add 1
+    ]
+    text.put t, 10
+    mark.note_place i, t[0].n
+    str s = text.take t
+    text.free t
+    = s
+]
+fn written [Side s, bool md] Side [
+    s.out = whole md
+    s.at = sys.alloc [s.count add 1]
+    int i = 0
+    while [i le s.count] [
+        s.at[i] = mark.places[i]
+        i = i add 1
+    ]
+    = s
+]
+fn read [str s, bool md] str [
+    mark.joined = true
+    str form = null
+    if [md] [ form = mark.from_markdown s ] else [ form = mark.from_text s ]
+    mark.joined = false
+    = form
+]
+# What the file s means, always written in the same way.
+fn meaning [str s, bool md] str [
+    str form = read s, md
+    doc.read form
+    sys.free form
+    doc.settle []
+    # Whether an item has - or * in front of it means nothing.
+    int i = 0
+    while [i lt doc.count] [
+        if [doc.list[i].kind eq doc.ul] [ doc.list[i].info = 0 ]
+        i = i add 1
+    ]
+    = doc.write []
+]
+
+# The file as it was: pieces that each are one or more whole paragraphs, with
+# the empty lines after them.
+str old = null
+int pieces = 0
+ptr int piece_at = null
+ptr int piece_p = null
+# Where its words end. After that come the empty lines.
+ptr int piece_end = null
+fn find_pieces [str form, int count] int [
+    piece_at = sys.alloc [count add 2]
+    piece_p = sys.alloc [count add 2]
+    piece_end = sys.alloc [count add 2]
+    pieces = 0
+    int at = 0
+    int k = 0
+    int p = 0
+    int before = -1
+    while [p lt count] [
+        while [k add 1 lt mark.turns] [
+            if [mark.turn_form[k add 1] gt at] [ break ]
+            k = k add 1
+        ]
+        if [k ne before] [
+            piece_at[pieces] = mark.turn_from[k]
+            piece_p[pieces] = p
+            pieces = pieces add 1
+            before = k
+        ]
+        while [[text.byte form, at] ne 10] [ at = at add 1 ]
+        at = at add 1
+        p = p add 1
+    ]
+    piece_at[pieces] = str.len old
+    piece_p[pieces] = count
+    int i = 0
+    while [i lt pieces] [
+        int end = piece_at[i add 1]
+        int words = end
+        while [words gt piece_at[i] and text.is_space [text.byte old, [words sub 1]]] [ words = words sub 1 ]
+        # Spaces at the end of a line belong to it.
+        while [words lt end and [text.byte old, words] ne 10] [ words = words add 1 ]
+        piece_end[i] = words
+        i = i add 1
+    ]
+    = 0
+]
+fn drop_pieces [] int [
+    if [piece_at] [
+        sys.free piece_at
+        sys.free piece_p
+        sys.free piece_end
+    ]
+    piece_at = null
+    = 0
+]
+
+# For every paragraph of the file the same one in the note, or -1.
+fn pairs [Side a, Side b] ptr int [
+    ptr int to = sys.alloc [a.count add 1]
+    int i = 0
+    while [i lt a.count] [
+        to[i] = -1
+        i = i add 1
+    ]
+    int from = 0
+    while [from lt a.count and from lt b.count and [alike a, from, b, from]] [
+        to[from] = from
+        from = from add 1
+    ]
+    int n = a.count
+    int m = b.count
+    while [n gt from and m gt from and [alike a, [n sub 1], b, [m sub 1]]] [
+        n = n sub 1
+        m = m sub 1
+        to[n] = m
+    ]
+    int w = m sub from add 1
+    int h = n sub from add 1
+    # With very much changed all of the middle counts as new.
+    if [w le 1 or h le 1 or h gt 4000000 div w] [ = to ]
+    # How many can stay from here to the end, for every two places.
+    ptr int best = sys.alloc [w mul h]
+    i = h sub 1
+    while [i ge 0] [
+        int j = w sub 1
+        while [j ge 0] [
+            int v = 0
+            if [i lt h sub 1 and j lt w sub 1] [
+                if [alike a, [from add i], b, [from add j]] [ v = best[[i add 1] mul w add j add 1] add 1 ]
+                else [
+                    v = best[[i add 1] mul w add j]
+                    if [best[i mul w add j add 1] gt v] [ v = best[i mul w add j add 1] ]
+                ]
+            ]
+            best[i mul w add j] = v
+            j = j sub 1
+        ]
+        i = i sub 1
+    ]
+    i = 0
+    int j = 0
+    while [i lt h sub 1 and j lt w sub 1] [
+        if [alike a, [from add i], b, [from add j]] [
+            to[from add i] = from add j
+            i = i add 1
+            j = j add 1
+            continue
+        ]
+        if [best[[i add 1] mul w add j] ge best[i mul w add j add 1]] [ i = i add 1 ] else [ j = j add 1 ]
+    ]
+    sys.free best
+    = to
+]
+fn alike [Side a, int i, Side b, int j] bool [
+    = a.sums[i mul 2] eq b.sums[j mul 2] and a.sums[i mul 2 add 1] eq b.sums[j mul 2 add 1]
+]
+
+# How far the sign of an item reaches: spaces, - or a number, and more spaces.
+fn sign_end [str s, int i, int end] int [
+    int c = text.byte s, i
+    while [i lt end and [c eq 32 or c eq 9]] [
+        i = i add 1
+        c = text.byte s, i
+    ]
+    int from = i
+    while [i lt end and c ge 48 and c le 57] [
+        i = i add 1
+        c = text.byte s, i
+    ]
+    if [i ge end] [ = -1 ]
+    if [i eq from] [ if [c ne 45 and c ne 42 and c ne 43] [ = -1 ] ]
+    else [ if [c ne 46 and c ne 41] [ = -1 ] ]
+    i = i add 1
+    c = text.byte s, i
+    if [i lt end and c ne 32 and c ne 9] [ = -1 ]
+    while [i lt end and [c eq 32 or c eq 9]] [
+        i = i add 1
+        c = text.byte s, i
+    ]
+    = i
+]
+# Puts the item that begins at i there, with another number when that changed.
+fn put_numbered [ptr text.Text t, str s, int i, int end, int was, int now] int [
+    int k = i
+    while [k lt end and [[text.byte s, k] eq 32 or [text.byte s, k] eq 9]] [ k = k add 1 ]
+    int digits = k
+    while [digits lt end and [text.byte s, digits] ge 48 and [text.byte s, digits] le 57] [ digits = digits add 1 ]
+    if [digits eq k or was eq now or was eq 0 or now eq 0 or [text.int_at s, k] ne was] [ = text.add_part t, s, i, end ]
+    text.add_part t, s, i, k
+    text.add_int t, now
+    = text.add_part t, s, digits, end
+]
+fn box_at [str s, int i] bool [
+    int c = text.byte s, [i add 1]
+    = [text.byte s, i] eq 91 and [text.byte s, [i add 2]] eq 93 and [c eq 32 or c eq 120 or c eq 88]
+]
+# How many letters wide cell c of a row is between its two |, or -1.
+int cell_from = 0
+int cell_to = 0
+fn find_cell [str s, int i, int end, int c] int [
+    while [i lt end and [text.byte s, i] ne 124] [ i = i add 1 ]
+    while [i lt end] [
+        i = i add 1
+        cell_from = i
+        while [i lt end and [text.byte s, i] ne 124] [
+            if [[text.byte s, i] eq 92] [ i = i add 1 ]
+            i = i add 1
+        ]
+        if [i ge end] [ = -1 ]
+        cell_to = i
+        if [c eq 0] [ = text.letters [text.line s, cell_from, cell_to] ]
+        c = c sub 1
+    ]
+    = -1
+]
+fn put_many [ptr text.Text t, int c, int n] int [
+    while [n gt 0] [
+        text.put t, c
+        n = n sub 1
+    ]
+    = 0
+]
+# The words of cell j as the new file has them, without what stands around them.
+fn cell_words [Side b, int j] str [
+    int i = b.at[j]
+    while [[text.byte b.out, i] eq 10] [ i = i add 1 ]
+    if [[text.byte b.out, i] eq 124] [ i = i add 1 ]
+    int end = i
+    while [end lt b.at[j add 1] and [text.byte b.out, end] ne 10] [ end = end add 1 ]
+    = text.trim [text.line b.out, i, [end sub 1]]
+]
+# The table that begins with paragraph j, where the old piece was one. A row
+# with the same words stays as it is, and the others get its columns.
+fn put_table [ptr text.Text t, int piece, Side a, Side b, int j] bool [
+    int p = piece_p[piece]
+    int i = piece_at[piece]
+    int end = piece_end[piece]
+    int columns = a.wide[p]
+    int rows = [a.ends[p] sub p] div columns
+    int wide = b.wide[j]
+    int count = [b.ends[j] sub j] div wide
+    # Where every line begins. The second one has the lines and sides.
+    ptr int lines = ints [rows add 2]
+    int n = 0
+    int at = i
+    while [at lt end and n le rows] [
+        lines[n] = at
+        n = n add 1
+        while [at lt end and [text.byte old, at] ne 10] [ at = at add 1 ]
+        at = at add 1
+    ]
+    lines[n] = end add 1
+    bool fine = n eq rows add 1 and at ge end
+    if [fine] [ fine = mark.rule_row [text.trim [text.line old, lines[1], [lines[2] sub 1]]] ]
+    if [not fine] [
+        sys.free lines
+        = false
+    ]
+    # A table whose lines are all as long as each other stays like that.
+    int full = text.letters [text.trim [text.line old, lines[1], [lines[2] sub 1]]]
+    bool even = [text.letters [text.trim [text.line old, lines[0], [lines[1] sub 1]]]] eq full
+    find_cell old, lines[0], lines[1], 0
+    bool tight = [text.byte old, cell_from] ne 32
+    int row = 0
+    int next = 0
+    while [row lt count] [
+        int first = j add [row mul wide]
+        if [row gt 0] [ text.put t, 10 ]
+        # The same row further down in the old one.
+        int same = -1
+        int r = next
+        while [wide eq columns and r lt rows and same lt 0] [
+            int c = 0
+            while [c lt wide] [
+                if [not [alike a, [p add [r mul columns] add c], b, [first add c]]] [ break ]
+                c = c add 1
+            ]
+            if [c eq wide] [ same = r ]
+            r = r add 1
+        ]
+        if [same ge 0] [
+            next = same add 1
+            int line = same
+            if [same gt 0] [ line = same add 1 ]
+            text.add_part t, old, lines[line], [lines[line add 1] sub 1]
+        ] else [
+            text.put t, 124
+            int c = 0
+            while [c lt wide] [
+                str words = cell_words b, [first add c]
+                int room = 0
+                bool left = false
+                bool right = false
+                if [even and wide eq columns] [
+                    room = [find_cell old, lines[1], lines[2], c] sub [text.letters words]
+                    str rule = text.trim [text.line old, cell_from, cell_to]
+                    left = [text.byte rule, 0] eq 58
+                    right = [text.byte rule, [[str.len rule] sub 1]] eq 58
+                    if [not tight] [ room = room sub 2 ]
+                ]
+                if [room lt 0] [ room = 0 ]
+                int before = 0
+                if [right] [ before = room ]
+                if [right and left] [ before = room div 2 ]
+                if [not tight] [ text.put t, 32 ]
+                put_many t, 32, before
+                text.add t, words
+                put_many t, 32, [room sub before]
+                if [not tight] [ text.put t, 32 ]
+                text.put t, 124
+                c = c add 1
+            ]
+        ]
+        if [row eq 0] [
+            text.put t, 10
+            if [wide eq columns] [ text.add_part t, old, lines[1], [lines[2] sub 1] ]
+            else [
+                # A column keeps its side where it still has the same name.
+                text.put t, 124
+                int c = 0
+                int from = 0
+                while [c lt wide] [
+                    str rule = '---'
+                    int k = from
+                    while [k lt columns] [
+                        if [alike a, [p add k], b, [first add c]] [
+                            find_cell old, lines[1], lines[2], k
+                            rule = text.trim [text.line old, cell_from, cell_to]
+                            from = k add 1
+                            break
+                        ]
+                        k = k add 1
+                    ]
+                    text.put t, 32
+                    text.add t, rule
+                    text.add t, ' |'
+                    c = c add 1
+                ]
+            ]
+        ]
+        row = row add 1
+    ]
+    sys.free lines
+    = true
+]
+# Paragraph j of the note in place of the old piece: with the sign, the spaces
+# and the line under a heading that the old one has.
+fn put_dressed [ptr text.Text t, int piece, Side a, Side b, int j, int from, int to] int [
+    int p = piece_p[piece]
+    int i = piece_at[piece]
+    int end = piece_end[piece]
+    int line = i
+    while [line lt end and [text.byte old, line] ne 10] [ line = line add 1 ]
+    if [a.kinds[p] eq doc.cell and b.kinds[j] eq doc.cell] [ if [put_table t, piece, a, b, j] [ = 0 ] ]
+    if [a.kinds[p] ne b.kinds[j] or a.deeps[p] ne b.deeps[j] or b.ends[j] ne j add 1 or b.kinds[j] eq doc.pre] [ = text.add_part t, b.out, from, to ]
+    if [doc.is_head b.kinds[j]] [
+        if [[text.byte old, i] eq 35 or line ge end] [ = text.add_part t, b.out, from, to ]
+        while [from lt to and [text.byte b.out, from] eq 35] [ from = from add 1 ]
+        text.add_part t, b.out, [from add 1], to
+        = text.add_part t, old, line, end
+    ]
+    if [not doc.is_list b.kinds[j]] [ = text.add_part t, b.out, from, to ]
+    int mine = sign_end old, i, line
+    int its = sign_end b.out, from, to
+    if [mine lt 0 or its lt 0] [ = text.add_part t, b.out, from, to ]
+    int wide = mine sub i
+    int far = its sub from
+    put_numbered t, old, i, mine, a.numbers[p], b.numbers[j]
+    int k = its
+    if [b.kinds[j] eq doc.todo and [box_at old, mine] and [box_at b.out, its]] [
+        # The old X stays an X.
+        bool on = [text.byte b.out, [its add 1]] ne 32
+        if [on eq [[text.byte old, [mine add 1]] ne 32]] [
+            text.add_part t, old, mine, [mine add 3]
+            k = its add 3
+        ]
+    ]
+    # Its other lines begin where they did.
+    int more = line add 1
+    int stop = more
+    while [stop lt end and [[text.byte old, stop] eq 32 or [text.byte old, stop] eq 9]] [ stop = stop add 1 ]
+    while [k lt to] [
+        int c = text.byte b.out, k
+        text.put t, c
+        k = k add 1
+        if [c ne 10] [ continue ]
+        int skip = 0
+        while [k lt to and skip lt far and [text.byte b.out, k] eq 32] [
+            skip = skip add 1
+            k = k add 1
+        ]
+        if [stop gt more] [ text.add_part t, old, more, stop ]
+        else [
+            skip = 0
+            while [skip lt wide] [
+                text.put t, 32
+                skip = skip add 1
+            ]
+        ]
+    ]
+    = 0
+]
+# How many lines end in this part of s.
+fn line_ends [str s, int from, int to] int [
+    int n = 0
+    while [from lt to] [
+        if [[text.byte s, from] eq 10] [ n = n add 1 ]
+        from = from add 1
+    ]
+    = n
+]
+# The empty lines after an old piece, but `least` of them at least.
+fn put_gap [ptr text.Text t, int piece, int least] int [
+    if [piece ge 0] [
+        int n = line_ends old, piece_end[piece], piece_at[piece add 1]
+        if [n ge least] [ = text.add_part t, old, piece_end[piece], piece_at[piece add 1] ]
+    ]
+    while [least gt 0] [
+        text.put t, 10
+        least = least sub 1
+    ]
+    = 0
+]
+# How many lines end between paragraph j and the one before it, in a file that
+# is all new.
+fn usual_gap [Side b, int j] int [
+    int i = b.at[j]
+    int n = 0
+    while [i gt 0 and [text.byte b.out, [i sub 1]] eq 10] [
+        i = i sub 1
+        n = n add 1
+    ]
+    i = b.at[j]
+    while [[text.byte b.out, i] eq 10] [
+        i = i add 1
+        n = n add 1
+    ]
+    = n
+]
+# The end of paragraphs up to j in it, without the empty lines after them.
+fn words_end [Side b, int j] int [
+    int i = b.at[j]
+    while [i gt 0 and [text.byte b.out, [i sub 1]] eq 10] [ i = i sub 1 ]
+    = i
+]
+# Is something in a piece that would be gone when it is written anew? It
+# compares the letters and leaves out the number of an item.
+fn is_letter [int c] bool [ = c ge 128 or [c ge 48 and c le 57] or [c ge 65 and c le 90] or [c ge 97 and c le 122] ]
+fn letters [str s, int i, int end, bool apart] str [
+    ptr text.Text t = text.new []
+    while [i lt end and [text.byte s, i] eq 10] [ i = i add 1 ]
+    int sign = sign_end s, i, end
+    if [sign gt i] [ i = sign ]
+    while [i lt end] [
+        int c = text.byte s, i
+        if [is_letter c] [ text.put t, c ]
+        else [ if [apart] [ text.put t, 32 ] ]
+        i = i add 1
+    ]
+    str out = text.take t
+    text.free t
+    = out
+]
+fn loses [int piece, Side a] bool [
+    int i = piece_at[piece]
+    int end = piece_end[piece]
+    int from = a.at[piece_p[piece]]
+    int to = a.at[piece_p[piece add 1]]
+    str was = letters old, i, end, false
+    str now = letters a.out, from, to, false
+    bool lost = not str.eq was, now
+    sys.free was
+    sys.free now
+    if [not lost] [ = false ]
+    # An address that is its own name is written once. Is every word there?
+    was = letters old, i, end, true
+    now = str.concat ' ', [letters a.out, from, to, true]
+    lost = false
+    int n = str.len was
+    i = 0
+    while [i lt n and not lost] [
+        int stop = i
+        while [stop lt n and [text.byte was, stop] ne 32] [ stop = stop add 1 ]
+        if [stop gt i] [ lost = [text.find now, [text.join ' ', [text.line was, i, stop]], 0] lt 0 ]
+        i = stop add 1
+    ]
+    sys.free was
+    sys.free now
+    = lost
+]
+# An item near the pieces c to next that a new one can look like, or -1.
+fn item_like [Side a, Side b, int j, int c, int next] int [
+    if [not doc.is_list b.kinds[j]] [ = -1 ]
+    int i = next
+    if [i ge pieces] [ i = pieces sub 1 ]
+    while [i ge 0] [
+        int kind = a.kinds[piece_p[i]]
+        if [kind eq b.kinds[j] and a.deeps[piece_p[i]] eq b.deeps[j]] [ = i ]
+        if [i lt c and not doc.is_list kind] [ = -1 ]
+        i = i sub 1
+    ]
+    = -1
+]
+# The new file. `way` 0 keeps as much of the old look as it can, 1 has the
+# usual empty lines around what is new, and 2 writes that in the usual way too.
+fn build [Side a, Side b, ptr int to, ptr int stay, int way] str [
+    ptr text.Text t = text.new []
+    if [pieces eq 0] [
+        text.add t, b.out
+        str all = text.take t
+        text.free t
+        = all
+    ]
+    text.add_part t, old, 0, piece_at[0]
+    int j = 0
+    # The piece before, the last one that is out.
+    int c = 0
+    bool any = false
+    while [true] [
+        # Where the next piece that stays is.
+        int next = c
+        while [next lt pieces] [
+            if [stay[next] ne 0] [ break ]
+            next = next add 1
+        ]
+        int upto = b.count
+        if [next lt pieces] [ upto = to[piece_p[next]] ]
+        # What is new before it stands in the place of the pieces c to next.
+        int groups = 0
+        int k = j
+        while [k lt upto] [
+            groups = groups add 1
+            k = b.ends[k]
+        ]
+        bool one_each = groups eq next sub c
+        k = 0
+        while [j lt upto] [
+            int end = b.ends[j]
+            if [end gt upto] [ end = upto ]
+            if [any] [
+                int least = 1
+                if [way gt 0 or next eq c] [ least = usual_gap b, j ]
+                int piece = c sub 1
+                if [one_each or k eq 0] [ piece = piece add k ] else [ piece = -1 ]
+                if [piece lt 0] [ least = usual_gap b, j ]
+                # An item that is new gets the gap that the items there have.
+                if [next eq c and k eq 0 and piece gt 0 and doc.is_list b.kinds[j] and doc.is_list a.kinds[piece_p[piece]] and doc.is_list a.kinds[piece_p[piece] sub 1]] [ piece = piece sub 1 ]
+                put_gap t, piece, least
+            ]
+            int from = b.at[j]
+            while [[text.byte b.out, from] eq 10] [ from = from add 1 ]
+            int stop = words_end b, end
+            int like = c add k
+            if [not one_each] [ like = item_like a, b, j, c, next ]
+            if [like ge 0 and [way lt 2 or doc.is_list b.kinds[j]]] [ put_dressed t, like, a, b, j, from, stop ]
+            else [ text.add_part t, b.out, from, stop ]
+            any = true
+            j = end
+            k = k add 1
+        ]
+        if [next ge pieces] [
+            if [any] [ put_gap t, [pieces sub 1], 0 ]
+            break
+        ]
+        if [any] [
+            int least = 1
+            if [way gt 0 or next eq c] [ least = usual_gap b, j ]
+            if [next eq c and k eq 0] [ least = 0 ]
+            int piece = next sub 1
+            # Of two gaps around what went away the longer one stays.
+            if [k eq 0 and c gt 0 and next gt c] [
+                int left = line_ends old, piece_end[c sub 1], piece_at[c]
+                if [left gt [line_ends old, piece_end[piece], piece_at[next]]] [ piece = c sub 1 ]
+            ]
+            put_gap t, piece, least
+        ]
+        int p = piece_p[next]
+        put_numbered t, old, piece_at[next], piece_end[next], a.numbers[p], b.numbers[j]
+        any = true
+        j = j add [piece_p[next add 1] sub p]
+        c = next add 1
+    ]
+    str s = text.take t
+    text.free t
+    = s
+]
+# Are all paragraphs of the piece in the note, one after the other?
+fn stays [int piece, ptr int to, Side b] bool [
+    int p = piece_p[piece]
+    int first = to[p]
+    if [first lt 0] [ = false ]
+    # A table with more rows now is another one.
+    if [b.kinds[first] eq doc.cell and b.ends[first] ne first add [piece_p[piece add 1] sub p]] [ = false ]
+    int k = p add 1
+    while [k lt piece_p[piece add 1]] [
+        if [to[k] ne first add [k sub p]] [ = false ]
+        k = k add 1
+    ]
+    = true
+]
+
+# Which pieces stay as they are. When that did not work out, the items of a list
+# around something new are new too, because how far in they are goes by it.
+fn staying [Side a, Side b, ptr int to, bool lists] ptr int [
+    ptr int stay = ints pieces
+    int i = 0
+    while [i lt pieces] [
+        stay[i] = [stays i, to, b] as int
+        i = i add 1
+    ]
+    if [not lists] [ = stay ]
+    i = 0
+    int from = 0
+    # A whole list, from its first item to its last.
+    while [i lt pieces] [
+        bool item = doc.is_list a.kinds[piece_p[i]]
+        if [not item] [
+            i = i add 1
+            from = i
+            continue
+        ]
+        bool all = true
+        while [i lt pieces] [
+            if [not [doc.is_list a.kinds[piece_p[i]]]] [ break ]
+            if [stay[i] eq 0] [ all = false ]
+            if [i gt from and stay[i] ne 0 and stay[i sub 1] ne 0] [ if [to[piece_p[i]] ne to[piece_p[i] sub 1] add 1] [ all = false ] ]
+            i = i add 1
+        ]
+        if [not all] [ while [from lt i] [
+            stay[from] = 0
+            from = from add 1
+        ] ]
+        from = i
+    ]
+    = stay
+]
+# The file `given` with the note on the page in it, or null when the note cannot
+# be written there without a loss. The caller frees it. The page holds something
+# else after this and has to be shown again.
+pub fn merge [str given, bool md] str [
+    old = text.tidy given
+    # Lines that end as on Windows get that back at the end.
+    int n = str.len given
+    int i = 0
+    int returns = 0
+    int lines = 0
+    while [i lt n] [
+        int c = text.byte given, i
+        if [c eq 13 and [text.byte given, [i add 1]] eq 10] [ returns = returns add 1 ]
+        if [c eq 10] [ lines = lines add 1 ]
+        i = i add 1
+    ]
+    if [[returns ne 0 and returns ne lines] or n sub returns ne str.len old] [
+        sys.free old
+        = null
+    ]
+    # Lines with nothing in them are no part of a file.
+    i = 0
+    while [i lt doc.count] [
+        bool nothing = doc.list[i].kind eq doc.p and [str.len [text.trim [doc.all_of i]]] eq 0
+        if [nothing and doc.count gt 1] [ doc.remove_paras i, 1 ] else [ i = i add 1 ]
+    ]
+    doc.settle []
+    Side b = side []
+    b = written b, md
+    if [b.count eq 1 and doc.list[0].kind eq doc.p and doc.list[0].n eq 0] [ b.count = 0 ]
+    str want = meaning b.out, md
+
+    mark.mapped = true
+    mark.turns = 0
+    str form = read old, md
+    mark.mapped = false
+    doc.read form
+    doc.settle []
+    Side a = side []
+    if [[str.len form] eq 0] [ a.count = 0 ]
+    find_pieces form, a.count
+    sys.free form
+    ptr int to = pairs a, b
+    str out = null
+    bool lost = false
+    ptr int stay = staying a, b, to, false
+    int way = 0
+    while [way lt 3 and not out and not lost] [
+        if [way eq 2] [
+            sys.free stay
+            stay = staying a, b, to, true
+        ]
+        i = 0
+        while [i lt pieces and way ne 1 and not lost] [
+            if [stay[i] eq 0 and b.count gt 0] [
+                if [not a.out] [
+                    # The page may hold something else by now.
+                    form = read old, md
+                    doc.read form
+                    sys.free form
+                    doc.settle []
+                    a = written a, md
+                ]
+                lost = loses i, a
+            ]
+            i = i add 1
+        ]
+        if [lost] [ break ]
+        out = build a, b, to, stay, way
+        str have = meaning out, md
+        if [not str.eq have, want] [
+            # They may only differ in what a file cannot say or need not.
+            sys.free have
+            str again = whole md
+            have = meaning again, md
+            sys.free again
+            if [not str.eq have, want] [
+                sys.free out
+                out = null
+            ]
+        ]
+        sys.free have
+        way = way add 1
+    ]
+    sys.free stay
+    if [out and returns gt 0] [
+        ptr text.Text t = text.new []
+        i = 0
+        n = str.len out
+        while [i lt n] [
+            int c = text.byte out, i
+            if [c eq 10] [ text.put t, 13 ]
+            text.put t, c
+            i = i add 1
+        ]
+        sys.free out
+        out = text.take t
+        text.free t
+    ]
+    sys.free want
+    sys.free to
+    drop_pieces []
+    drop_side a
+    drop_side b
+    sys.free old
+    = out
+]

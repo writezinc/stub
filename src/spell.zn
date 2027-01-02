@@ -1,0 +1,219 @@
+# Spelling, by the dictionary of the computer. hunspell, aspell and enchant all
+# talk in the same way: a line in, and a line out for every word.
+use 'rve' only [stage_ticks]
+use './text.zn' as text
+use './doc.zn' as doc
+use './notes.zn' as notes
+use './page.zn' as page
+use './kit.zn' as kit
+use './run.zn' as run
+
+int pid = 0
+int to_it = -1
+int from_it = -1
+ptr text.Text heard = null
+
+pub fn can [] bool [ = run.has 'hunspell' or run.has 'aspell' or run.has 'enchant-2' ]
+pub fn stop [] int [
+    if [pid gt 0] [
+        run.shut to_it
+        run.shut from_it
+        run.stop pid
+    ]
+    pid = 0
+    page.wrong_count = 0
+    kit.dirty = true
+    = 0
+]
+# There is no dictionary that it could use.
+pub bool failed = false
+fn start [] bool [
+    if [pid gt 0] [ = true ]
+    if [failed] [ = false ]
+    # In the language of the computer, and in English when there is none for it.
+    if [begin_in false] [ = true ]
+    if [begin_in true] [ = true ]
+    failed = true
+    = false
+]
+fn begin_in [bool english] bool [
+    if [run.has 'hunspell'] [
+        run.begin 'hunspell'
+        run.arg '-a'
+        run.arg '-i'
+        run.arg 'utf-8'
+    ] else [
+        if [run.has 'aspell'] [
+            run.begin 'aspell'
+            run.arg '-a'
+            run.arg '--encoding=utf-8'
+        ] else [
+            if [not [run.has 'enchant-2']] [ = false ]
+            run.begin 'enchant-2'
+            run.arg '-a'
+        ]
+    ]
+    if [english] [
+        run.arg '-d'
+        run.arg 'en_US'
+    ]
+    pid = run.start true, true
+    if [pid le 0] [ = false ]
+    to_it = run.input
+    from_it = run.output
+    if [not heard] [ heard = text.new [] ]
+    fresh []
+    # It says who it is first.
+    if [not [line 4000]] [
+        stop []
+        = false
+    ]
+    = true
+]
+int line_from = 0
+int line_to = 0
+int used = 0
+# The next line that it says.
+fn line [int patience] bool [
+    while [true] [
+        str s = text.peek heard
+        int end = text.find s, '\n', used
+        if [end ge 0] [
+            line_from = used
+            line_to = end
+            used = end add 1
+            = true
+        ]
+        if [not [run.ready from_it, patience]] [ = false ]
+        if [[run.take from_it, heard] le 0] [ = false ]
+    ]
+    = false
+]
+fn fresh [] int [
+    text.clear heard
+    used = 0
+    = 0
+]
+
+# ---- Checking the note, a little at a time --------------------------------
+
+int at = -1
+int since_version = 0
+ptr page.Range fresh_list = null
+int fresh_count = 0
+int fresh_room = 400
+pub fn again [] int [
+    at = 0
+    since_version = doc.version
+    fresh_count = 0
+    = 0
+]
+pub fn busy [] bool [ = at ge 0 ]
+fn check [int i] bool [
+    int kind = doc.list[i].kind
+    if [kind eq doc.pre or kind eq doc.hr or doc.list[i].n eq 0] [ = true ]
+    ptr text.Text t = text.new []
+    text.put t, 94
+    int k = 0
+    while [k lt doc.list[i].n] [
+        int v = doc.list[i].data[k]
+        int c = v band 255
+        # An address is not a word, and neither is code.
+        if [[v shr doc.link_shift] ne 0 or [v band doc.code] ne 0 or c lt 32] [ c = 32 ]
+        text.put t, c
+        k = k add 1
+    ]
+    text.put t, 10
+    str s = text.take t
+    text.free t
+    fresh []
+    if [not [run.send to_it, s]] [
+        sys.free s
+        = false
+    ]
+    int from = 1
+    while [true] [
+        if [not [line 2000]] [
+            sys.free s
+            = false
+        ]
+        if [line_to eq line_from] [ break ]
+        str said = text.peek heard
+        int c = text.byte said, line_from
+        if [c ne 38 and c ne 35 and c ne 63] [ continue ]
+        int z = line_from add 2
+        while [z lt line_to and [text.byte said, z] ne 32] [ z = z add 1 ]
+        str word = text.part said, [line_from add 2], z
+        int found = text.find s, word, from
+        if [found lt 0] [ continue ]
+        from = found add [str.len word]
+        str known = text.join [text.join '\n', [text.small word]], '\n'
+        if [text.has notes.known, known] [ continue ]
+        if [fresh_count lt fresh_room] [
+            fresh_list[fresh_count] = page.Range [i, [found sub 1], [from sub 1]]
+            fresh_count = fresh_count add 1
+        ]
+    ]
+    sys.free s
+    = true
+]
+pub fn step [] int [
+    if [at lt 0] [ = 0 ]
+    if [not start [] or since_version ne doc.version or page.past] [
+        at = -1
+        = 0
+    ]
+    if [not fresh_list] [ fresh_list = sys.alloc fresh_room ]
+    int until = [stage_ticks []] add 8
+    while [at lt doc.count and stage_ticks [] lt until] [
+        if [not [check at]] [
+            stop []
+            at = -1
+            = 0
+        ]
+        at = at add 1
+    ]
+    if [at lt doc.count] [ = 1 ]
+    at = -1
+    page.wrong_count = 0
+    int k = 0
+    while [k lt fresh_count] [
+        page.add_wrong fresh_list[k].i, fresh_list[k].from, fresh_list[k].to
+        k = k add 1
+    ]
+    kit.dirty = true
+    = 0
+]
+
+# ---- What it should be ----------------------------------------------------
+
+ptr str list = null
+pub int better_count = 0
+pub fn better [int k] str [ = list[k] ]
+pub fn ask [str word] int [
+    if [not list] [ list = sys.alloc 8 ]
+    int k = 0
+    while [k lt better_count] [
+        sys.free list[k]
+        k = k add 1
+    ]
+    better_count = 0
+    if [not start []] [ = 0 ]
+    fresh []
+    if [not [run.send to_it, [text.join [text.join '^', word], '\n']]] [ = 0 ]
+    while [[line 2000] and line_to gt line_from] [
+        str said = text.peek heard
+        if [[text.byte said, line_from] ne 38 or better_count gt 0] [ continue ]
+        int i = text.find said, ': ', line_from
+        if [i lt 0 or i gt line_to] [ continue ]
+        i = i add 2
+        while [i lt line_to and better_count lt 4] [
+            int end = text.find said, ', ', i
+            if [end lt 0 or end gt line_to] [ end = line_to ]
+            list[better_count] = str.slice said, i, end
+            better_count = better_count add 1
+            i = end add 2
+        ]
+    ]
+    = better_count
+]

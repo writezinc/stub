@@ -1,0 +1,394 @@
+# Checks what Stub does without a window: text, Markdown, editing and history.
+use '../../src/text.zn' as text
+use '../../src/doc.zn' as doc
+use '../../src/mark.zn' as mark
+use '../../src/keep.zn' as keep
+use '../../src/notes.zn' as notes
+use '../../src/words.zn' as words
+use '../../src/picker.zn' as picker
+
+int bad = 0
+int done = 0
+fn same [str what, str got, str want] int [
+    done = done add 1
+    if [not got] [ got = '(null)' ]
+    if [str.eq got, want] [ = 1 ]
+    bad = bad add 1
+    io.print 'FAILED [what]'
+    io.print '  got:  [got]'
+    io.print '  want: [want]'
+    = 0
+]
+fn is [str what, int got, int want] int [ = same what, [int.str got], [int.str want] ]
+fn round [str what, str md] int [
+    mark.joined = true
+    doc.read [mark.from_markdown md]
+    mark.joined = false
+    = same what, [mark.to_markdown []], md
+]
+fn shows [str wire] str [
+    ptr text.Text t = text.new []
+    int i = 0
+    while [i lt str.len wire] [
+        int c = text.byte wire, i
+        if [c lt 32] [
+            text.put t, 60
+            text.add_int t, c
+            text.put t, 62
+        ] else [ text.put t, c ]
+        i = i add 1
+    ]
+    = text.take t
+]
+
+fn strings [] int [
+    same 'commas', [text.commas 1234567], '1,234,567'
+    same 'commas of a small one', [text.commas 999], '999'
+    same 'fill', [text.fill 'a ~1 b ~2 ~1', 'X', 'Y', ''], 'a X b Y X'
+    same 'small', [text.small 'ÄB Сайн ӨДӨР ЁҮ'], 'äb сайн өдөр ёү'
+    is 'letters', [text.letters 'Сайн 日本'], 7
+    is 'find', [text.find 'abcabc', 'ca', 0], 2
+    is 'find nothing', [text.find 'abc', 'x', 0], [0 sub 1]
+    is 'number', [text.int_at 'x-42y', 1], [0 sub 42]
+    str long = 'ab'
+    int k = 0
+    while [k lt 9] [
+        long = str.concat long, long
+        k = k add 1
+    ]
+    str other = str.concat long, 'x'
+    is 'same in front', [text.same_front long, other, 1024], 1024
+    is 'same up to here', [text.same_front [text.join [text.part long, 0, 700], 'z'], long, 701], 700
+    is 'same at the back', [text.same_back [text.join 'zz', long], 1026, [text.join 'y', long], 1025, 1025], 1024
+    is 'an ending of five', [text.ends 'b.webp', '.webp'] as int, 1
+    is 'day', [text.day_of [text.noon 192000000, 0]], [text.day_of 192000000]
+    = 0
+]
+fn addresses [] int [
+    same 'plain', [mark.good_url 'example.com'], 'https://example.com/'
+    same 'path', [mark.good_url 'https://example.com/a?b=1'], 'https://example.com/a?b=1'
+    same 'mail', [mark.good_url 'me@example.com'], 'mailto:me@example.com'
+    same 'port', [mark.good_url 'localhost:3000'], 'https://localhost:3000'
+    same 'script', [mark.good_url 'javascript:alert(1)'], '(null)'
+    same 'file', [mark.good_url 'file:///etc/passwd'], '(null)'
+    same 'one word', [mark.good_url 'hello'], '(null)'
+    same 'two words', [mark.good_url 'a b.com'], '(null)'
+    same 'short', [mark.short_url 'https://www.example.com/'], 'example.com'
+    same 'short mail', [mark.short_url 'mailto:me@example.com'], 'me@example.com'
+    = 0
+]
+fn markdown [] int [
+    round 'headings', '# One\n\n## Two\n\n### Three\n\nText\n'
+    round 'lists', '- a\n- b\n\n1. one\n2. two\n\n- [ ] do\n- [x] done\n'
+    round 'looks', 'A **bold** and *slanted* and ~~gone~~ and ==marked== word\n'
+    round 'links', 'See [the page](https://example.com/a) or https://example.com/b now\n'
+    round 'quote, code and line', '> Said\n\n```\na\n  b\n```\n\n---\n'
+    round 'table', '| A | B |\n| --- | --- |\n| 1 | 2 \\| 3 |\n|  | x |\n'
+    round 'two tables', '| A |\n| --- |\n| 1 |\n\nText\n\n| B |\n| --- |\n| 2 |\n'
+    round 'a line of its own', 'A\n\n=====\n\n~~~~~\n'
+    round 'stars alone', '2 * 3 * 4 and a** b\n'
+    doc.read [mark.from_markdown 'javascript [x](javascript:alert(1)) **both *in* it**\n']
+    same 'bad link', [mark.to_markdown []], 'javascript [x](javascript:alert(1)) **both *in* it**\n'
+    is 'no link', doc.link_count, 0
+    round 'places beside the file', 'See [a](docs/a.md), [b](LICENSE), [c](#some-part) and ![d](../d.png)\n'
+    round 'a list that goes on', '1. a\n2. b\n\n```\nc\n```\n\n3. d\n4. e\n'
+    round 'other signs', '* a\n  + b\n* c\n\n#### Small\n\ntext\n'
+    round 'at the top', '---\ntitle: a\ntags: b\n---\n\n# A\n'
+    file_same 'at the top of a file', '---\ntitle: a\n---\n\n# A\n', true
+    round 'code far in', 'a\n\n    b\n\n      c\n\nd\n'
+    round 'languages', '```sh\nmake\n```\n\n```\nplain\n```\n'
+    round 'an address as it was', '[a](https://example.com) and https://example.com/b\n'
+    round 'both at once', 'a ***b*** c\n'
+    round 'one in the other', '***a* b** and ***c** d* and ~~==e== f~~\n'
+    round 'code in a line', 'a `b*c*d ==e==` f **`g`h** [`i`](https://example.com/) ``j`k`` `` ` ``\n'
+    mark.joined = true
+    same 'other marks', [shows [mark.from_markdown '_a_ __b c__ d_e_f _g h']], 'p<1>Ba<1>@ <1>Ab c<1>@ d_e_f _g h<10>'
+    mark.joined = false
+    round 'a name with _', 'the \\_\\_init\\_\\_ of some_long_name\n'
+    round 'code beside code', '`a` `b` and **c** **d**\n'
+    round 'no code', 'a ` b and c\n'
+    same 'code', [shows [mark.from_markdown '`a`']], 'p<1>Pa<1>@<10>'
+    round 'a sign that is none', '\\# no heading\n\n1\\) no list\n\n\\*no star*\n'
+    round 'a file name', 'C:\\new\\text and 2 * 3 = 6\n'
+    round 'a bracket in an address', 'A [b](https://example.com/c_(d)) e\n'
+    round 'a fence in code', '````\n```\na\n```\n````\n'
+    round 'empty rows', '| A | B |\n| --- | --- |\n|  |  |\n| --- | - |\n'
+    round 'nothing in it', '- a\n- \n- b\n'
+    same 'sheet', [shows [mark.from_sheet 'a\tb\n1\t2\n']], 'Ta<10>Nb<10>R1<10>N2<10>'
+    same 'no sheet', [mark.from_sheet 'a\nb'], '(null)'
+    = 0
+]
+# A file that Stub reads and writes again without a change.
+fn file_same [str what, str words, bool md] int [
+    mark.joined = true
+    str form = null
+    if [md] [ form = mark.from_markdown words ] else [ form = mark.from_text words ]
+    mark.joined = false
+    doc.read form
+    if [md] [ = same what, [mark.to_markdown []], words ]
+    = same what, [doc.plain false], words
+]
+# Opens the file, changes `from` in it to `to`, or takes that paragraph out, and
+# writes it back.
+fn edited [str what, str file, str from, str to, str want] int [
+    mark.joined = true
+    doc.read [mark.from_markdown file]
+    mark.joined = false
+    int i = 0
+    while [i lt doc.count] [
+        int at = text.find [doc.all_of i], from, 0
+        if [at ge 0] [
+            if [to] [
+                doc.cut i, at, [at add [str.len from]]
+                doc.put i, at, to, 0
+            ] else [ doc.remove_paras i, 1 ]
+            break
+        ]
+        i = i add 1
+    ]
+    str out = keep.merge file, true
+    = same what, out, want
+]
+fn kept [] int [
+    str odd = 'Title\n=====\n\n\n* one\n    * two __b__\n*   three\n\n<b>x</b>  \n![a](b.png)\n'
+    edited 'nothing changed', odd, 'nowhere', 'x', odd
+    edited 'one word', odd, 'two', '2', 'Title\n=====\n\n\n* one\n    * 2 **b**\n*   three\n\n<b>x</b>  \n![a](b.png)\n'
+    edited 'a heading with a line under it', odd, 'Title', 'Name', 'Name\n=====\n\n\n* one\n    * two __b__\n*   three\n\n<b>x</b>  \n![a](b.png)\n'
+    edited 'an item less', odd, 'three', null, 'Title\n=====\n\n\n* one\n    * two __b__\n\n<b>x</b>  \n![a](b.png)\n'
+    edited 'numbers go on', '1. a\n2. b\n3. c __d__\n', 'b', null, '1. a\n2. c __d__\n'
+    edited 'numbers that are all 1', '1. a\n1. b\n1. c\n', 'c', 'd', '1. a\n1. b\n1. d\n'
+    edited 'lines as on Windows', '# A\r\n\r\n+ b\r\n+ c\r\n', 'c', 'd', '# A\r\n\r\n+ b\r\n+ d\r\n'
+    edited 'a cell', '| A   |   B |\n|:----|----:|\n| one |   1 |\n| two |   2 |\n', '2', '34', '| A   |   B |\n|:----|----:|\n| one |   1 |\n| two |  34 |\n'
+    edited 'a narrow table', '|A|B|\n|-|-|\n|c|d|\n', 'c', 'e', '|A|B|\n|-|-|\n|e|d|\n'
+    str table = '|A|B|\n|-|:-:|\n|c|d|\n'
+    mark.joined = true
+    doc.read [mark.from_markdown table]
+    mark.joined = false
+    doc.insert_cell 4, 1
+    doc.insert_cell 5, 0
+    doc.put 5, 0, 'x', 0
+    same 'a row more', [keep.merge table, true], '|A|B|\n|-|:-:|\n|c|d|\n||x|\n'
+    edited 'no line at the end', '- a\n- b', 'b', 'c', '- a\n- c'
+    edited 'what Stub does not know', 'a [![b](c.png)](d.md)\n', 'a', 'x', 'x [![b](c.png)](d.md)\n'
+    = 0
+]
+fn files [] int [
+    round 'list in a list', '- a\n  - b\n    - c\n      - d\n  - e\n- f\n'
+    round 'numbers in a list', '1. a\n   1. b\n   2. c\n2. d\n   - [ ] e\n   - [x] f\n3. g\n'
+    doc.read [mark.from_markdown '* a\n\t* b\n\t\t* c\n* d\n']
+    same 'tabs', [mark.to_markdown []], '* a\n  * b\n    * c\n* d\n'
+    doc.read [mark.from_markdown '    - a\n- b\n']
+    same 'too far in', [mark.to_markdown []], '- a\n- b\n'
+    file_same 'lines of one paragraph', '# A\n\none\ntwo **bold**\n\nthree\n', true
+    file_same 'lines of an item', '- a\n  more\n- b\n', true
+    file_same 'lines of a quote', '> a\n> b\n\nc\n', true
+    file_same 'plain text', '# not a heading\n- not a list\n\n  far in **stars**', false
+    doc.read [mark.from_markdown 'one\ntwo\n']
+    is 'pasted lines', doc.count, 2
+    ptr text.Text t = text.new []
+    text.put t, 97
+    text.put t, 1
+    text.add t, 'Ab\r\n'
+    str odd = text.take t
+    doc.read [mark.from_markdown odd]
+    same 'codes stay out', [shows [doc.write []]], 'paAb<10>'
+    text.put t, 255
+    text.put t, 254
+    text.put t, 72
+    text.put t, 0
+    text.put t, 22
+    text.put t, 4
+    text.put t, 61
+    text.put t, 216
+    text.put t, 0
+    text.put t, 222
+    same 'from Windows', [text.decode t], 'HЖ😀'
+    text.clear t
+    text.put t, 239
+    text.put t, 187
+    text.put t, 191
+    text.add t, 'сайн'
+    same 'with a mark in front', [text.decode t], 'сайн'
+    int one = text.stamp_of t
+    is 'stamp', [text.stamp_of t], one
+    text.put t, 200
+    same 'no words', [text.decode t], '(null)'
+    is 'another stamp', [[text.stamp_of t] ne one] as int, 1
+    text.free t
+    = 0
+]
+fn lists [] int [
+    doc.read 'ua\nub\nuc\npd\n'
+    put_range 1, 0, 2, 1
+    is 'in', [doc.step_in 1] as int, 1
+    same 'both in', [shows [doc.write []]], 'ua<10>u<5>b<10>u<5>c<10>pd<10>'
+    put_range 2, 0, 2, 0
+    is 'in again', [doc.step_in 1] as int, 1
+    is 'not further than one', [doc.step_in 1] as int, 0
+    put_range 1, 0, 1, 0
+    is 'out', [doc.step_in -1] as int, 1
+    same 'what is under it comes along', [shows [doc.write []]], 'ua<10>ub<10>u<5>c<10>pd<10>'
+    put_range 0, 0, 0, 0
+    is 'the first one stays', [doc.step_in 1] as int, 0
+    doc.read [doc.write []]
+    is 'read again', doc.list[2].deep, 1
+    doc.read [mark.from_markdown '1. a\n   1. b\n   - x\n2. c\n']
+    is 'number', [doc.number_of 3], 2
+    is 'number inside', [doc.number_of 1], 1
+    same 'copied', [doc.plain false], 'a\n\tb\n\tx\nc'
+    doc.read 'pa\nTx\nNy\nR1\nN2\npb\npc\n'
+    put_range 0, 1, 0, 1
+    is 'down', [doc.move_lines 1] as int, 1
+    same 'over a table', [doc.write []], 'Tx\nNy\nR1\nN2\npa\npb\npc\n'
+    is 'caret comes along', doc.cp, 4
+    put_range 2, 0, 2, 1
+    is 'table down', [doc.move_lines 1] as int, 1
+    same 'a whole table', [doc.write []], 'pa\nTx\nNy\nR1\nN2\npb\npc\n'
+    is 'caret in it', doc.cp, 3
+    put_range 5, 0, 6, 1
+    is 'two up', [doc.move_lines -1] as int, 1
+    same 'two over a table', [doc.write []], 'pa\npb\npc\nTx\nNy\nR1\nN2\n'
+    is 'at the end', [doc.cp mul 10 add doc.ap], 21
+    put_range 0, 0, 0, 0
+    is 'no further', [doc.move_lines -1] as int, 0
+    = 0
+]
+fn put_range [int a, int b, int c, int d] int [
+    doc.put_caret a, b
+    doc.cp = c
+    doc.cb = d
+    = 0
+]
+fn editing [] int [
+    doc.read 'phello world\npsecond\n1Head\n'
+    put_range 0, 6, 1, 3
+    doc.delete_selected []
+    same 'delete over two', [doc.write []], 'phello ond\n1Head\n'
+    is 'caret after', doc.cb, 6
+    put_range 0, 0, 0, 5
+    doc.set_style doc.bold, true
+    same 'bold', [shows [doc.write []]], 'p<1>Ahello<1>@ ond<10>1Head<10>'
+    is 'all bold', [doc.all_in doc.bold] as int, 1
+    doc.set_style doc.bold, false
+    same 'not bold', [doc.write []], 'phello ond\n1Head\n'
+    doc.split 0, 5, doc.p
+    same 'split', [doc.write []], 'phello\np ond\n1Head\n'
+    doc.put 0, 2, 'ÖÖ\t', 0
+    same 'put', [doc.all_of 0], 'heÖÖ\tllo'
+    doc.put_caret 0, 3
+    is 'caret in a letter', doc.cb, 2
+    doc.read 'pa\nTx\nNy\nR1\nN2\npend\n'
+    is 'columns', [doc.columns 4], 2
+    is 'rows', [doc.rows 2], 2
+    put_range 0, 1, 2, 1
+    doc.delete_selected []
+    same 'part of a table', [doc.write []], 'pa\nT\nN\nR1\nN2\npend\n'
+    put_range 0, 1, 5, 1
+    doc.delete_selected []
+    same 'whole table', [doc.write []], 'pand\n'
+    # A part of a table is a table, and words out of one cell are words.
+    doc.read 'Ta\nNb\nR1\nN2\nRx\nNy\n'
+    put_range 3, 0, 4, 1
+    same 'rows of a table', [doc.write_selected []], 'T\nN2\nRx\nN\n'
+    put_range 0, 0, 0, 1
+    same 'one cell', [doc.write_selected []], 'pa\n'
+    doc.read 'pone two three\n'
+    doc.set_link 0, 4, 7, [doc.link_of 'https://a.b/']
+    is 'link', [doc.link_at 0, 5], 1
+    is 'link from', doc.link_from, 4
+    is 'link to', doc.link_to, 7
+    is 'after a link', [doc.look_at 0, 7], 0
+    same 'link written', [shows [doc.write []]], 'pone <2>https://a.b/<3>two<4> three<10>'
+    is 'words', [doc.words []], 3
+    doc.read 'pСайн уу\nudon\'t stop\n'
+    is 'words in Mongolian', [doc.words []], 4
+    same 'plain', [doc.plain false], 'Сайн уу\n\ndon\'t stop'
+    = 0
+]
+fn keeps [str dir] int [
+    notes.load dir
+    int n = notes.make 0, '1First\n'
+    str s = '1First\n'
+    int i = 0
+    while [i lt 100] [
+        str a = str.concat s, 'pline '
+        str b = str.concat a, [int.str i]
+        s = str.concat b, '\n'
+        notes.add_step n, s, i, 0, i, false
+        i = i add 1
+    ]
+    is 'steps', notes.all[n].count, 101
+    same 'newest', notes.all[n].now, s
+    same 'third', [notes.form_at n, 2], '1First\npline 0\npline 1\n'
+    is 'size', notes.all[n].steps[2].size, 23
+    notes.go_to n, 1
+    same 'gone back', notes.all[n].now, '1First\npline 0\n'
+    notes.go_on n
+    is 'goes on', notes.all[n].count, 102
+    same 'still there', notes.all[n].now, '1First\npline 0\n'
+    notes.change_step n, '1Second\n', 5, 0, 0
+    same 'name', notes.all[n].name, 'Second'
+    notes.add_words 20260101, 40
+    notes.add_words 20260102, 2
+    notes.add_words 20260102, 3
+    is 'words', [notes.written []], 45
+    notes.pencil = 4
+    notes.set_file n, '/tmp/a b.md'
+    notes.set_file n, notes.all[n].file
+    notes.all[n].stamp = 4711
+    notes.make 1, '1Other\n'
+    notes.cur = 1
+    is 'saved', [notes.save []] as int, 1
+    is 'nothing left', [notes.unsaved []] as int, 0
+    = 0
+]
+fn read_back [str dir] int [
+    is 'there', [notes.load dir] as int, 1
+    is 'notes', notes.count, 2
+    is 'on', notes.cur, 1
+    same 'name', notes.all[0].name, 'Second'
+    same 'file', notes.all[0].file, '/tmp/a b.md'
+    is 'stamp of the file', notes.all[0].stamp, 4711
+    is 'steps', notes.all[0].count, 102
+    same 'old text', [notes.form_at 0, 2], '1First\npline 0\npline 1\n'
+    is 'words', [notes.words_on 20260102], 5
+    is 'pencil', notes.pencil, 4
+    # A long history forgets its beginning and not its end.
+    int i = 0
+    while [i lt 1500] [
+        str a = str.concat 'p', [int.str i]
+        notes.add_step 1, [str.concat a, '\n'], i, 0, 0, false
+        i = i add 1
+    ]
+    is 'thinned', notes.all[1].count, 1201
+    same 'newest of many', notes.all[1].now, 'p1499\n'
+    same 'after the gap', [notes.form_at 1, 1], 'p300\n'
+    same 'first of many', [notes.form_at 1, 0], '1Other\n'
+    = 0
+]
+fn chosen [] int [
+    same 'path', [picker.path_of 'file:///home/a/My%20photo%20%C3%A9.JPG'], '/home/a/My photo é.JPG'
+    same 'path with a host', [picker.path_of 'file://box/a%2'], '/a%2'
+    same 'path with a sign', [picker.path_of 'file:///a%zz%25b'], '/a%zz%b'
+    same 'no path', [picker.path_of 'https://a.b/c'], '(null)'
+    = same 'any case', [picker.any_case '*.md'], '*.[mM][dD]'
+]
+fn main [] int [
+    str dir = process.env 'STUB_TEST'
+    if [str.eq [process.env 'STUB_PART'], 'read'] [ read_back dir ]
+    else [
+        strings []
+        addresses []
+        markdown []
+        files []
+    kept []
+        chosen []
+        lists []
+        editing []
+        keeps dir
+    ]
+    words.lang = 1
+    same 'Mongolian', [words.w_count '5'], '5 үг'
+    io.print '[done] checks, [bad] failed'
+    = bad
+]

@@ -1,0 +1,42 @@
+# One short message at the bottom, sometimes with a button that takes back what
+# was just done.
+use './text.zn' as text
+use './kit.zn' as kit
+
+pub str words = ''
+pub str button = null
+# What the button does, for app.zn.
+pub int does = 0
+pub int arg = 0
+pub str name = null
+pub int since = 0
+pub int until = 0
+
+pub int reopen = 1
+pub int take_back = 2
+pub int past_back = 3
+pub int restart = 4
+
+pub fn hide [] int [
+    since = 0
+    kit.dirty = true
+    = 0
+]
+fn show [str s, int ms] int [
+    words = text.own s
+    button = null
+    since = kit.now
+    until = kit.now add ms
+    kit.dirty = true
+    = 0
+]
+pub fn tell [str s] int [ = show s, 3200 ]
+pub fn offer [str s, str b, int what, int n, str id] int [
+    show s, 8000
+    button = b
+    does = what
+    arg = n
+    name = null
+    if [id] [ name = text.own id ]
+    = 0
+]

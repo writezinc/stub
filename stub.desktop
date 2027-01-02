@@ -1,0 +1,17 @@
+[Desktop Entry]
+Type=Application
+Name=Stub
+Comment=Notes with a pencil that remembers
+Exec=stub %f
+Icon=stub
+StartupWMClass=stub
+Categories=Office;TextEditor;
+MimeType=text/markdown;text/plain;
+Terminal=false
+Actions=new;
+
+[Desktop Action new]
+Name=New note
+Name[mn]=Шинэ тэмдэглэл
+Name[ja]=新しいノート
+Exec=stub --new

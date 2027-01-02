@@ -1,0 +1,38 @@
+name: Release
+
+# Stub looks for new versions in the release with the tag `stub`, so every
+# release goes there.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n "s/^version //p" dist/stub-linux.txt)
+          gh release view stub >/dev/null 2>&1 ||
+            gh release create stub --target "$GITHUB_SHA" --title Stub --notes ''
+          gh release upload stub dist/* --clobber
+          printf 'Stub %s for Linux and Windows x86-64. See the [README](%s/%s#readme) and [CHANGELOG](%s/%s/blob/main/CHANGELOG.md).\n' \
+            "$version" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" > notes.md
+          gh release edit stub --title "Stub $version" --notes-file notes.md

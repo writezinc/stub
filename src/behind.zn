@@ -1,0 +1,200 @@
+# What lies behind the page: nothing, a cutting mat, or a picture. The page
+# itself stays plain, so that words are always easy to read.
+use 'rve' only [stage_w, stage_h, paint_fill, paint_round, image_new, image_put, image_lost, image_free, paint_image_part]
+use './text.zn' as text
+use './kit.zn' as kit
+use './notes.zn' as notes
+use './page.zn' as page
+use './run.zn' as run
+
+link 'cairo'
+extern fn cairo_image_surface_create_from_png [str file] ptr char
+extern fn cairo_surface_status [ptr char surface] int
+extern fn cairo_surface_destroy [ptr char surface] int
+extern fn cairo_image_surface_get_width [ptr char surface] int
+extern fn cairo_image_surface_get_height [ptr char surface] int
+extern fn cairo_image_surface_get_data [ptr char surface] ptr int
+
+# ---- The mat --------------------------------------------------------------
+
+fn mat [float x, float y, float w, float h, float ox, float oy, float cm, int color] int [
+    paint_fill x, y, w, h, color, 255
+    float small = cm div 5.0
+    int k = 0
+    float at = ox
+    while [at lt x add w] [
+        if [at ge x] [
+            if [k mod 5 eq 0] [ paint_fill at, y, 1.0, h, 16777215, 51 ]
+            else [ paint_fill at, y, 1.0, h, 16777215, 18 ]
+        ]
+        at = at add small
+        k = k add 1
+    ]
+    at = oy
+    k = 0
+    while [at lt y add h] [
+        if [at ge y] [
+            if [k mod 5 eq 0] [ paint_fill x, at, w, 1.0, 16777215, 51 ]
+            else [ paint_fill x, at, w, 1.0, 16777215, 18 ]
+        ]
+        at = at add small
+        k = k add 1
+    ]
+    = 0
+]
+pub fn small_mat [float x, float y, float w, float h] int [
+    paint_round x, y, w, h, 6.0, 2056015, 255
+    float at = 5.6
+    int k = 1
+    while [at lt w] [
+        int a = 18
+        if [k mod 5 eq 0] [ a = 51 ]
+        paint_fill [x add at], y, 1.0, h, 16777215, a
+        at = at add 5.6
+        k = k add 1
+    ]
+    at = 5.6
+    k = 1
+    while [at lt h] [
+        int a = 18
+        if [k mod 5 eq 0] [ a = 51 ]
+        paint_fill x, [y add at], w, 1.0, 16777215, a
+        at = at add 5.6
+        k = k add 1
+    ]
+    = 0
+]
+
+# ---- A picture ------------------------------------------------------------
+
+int image = 0
+int image_w = 0
+int image_h = 0
+ptr char surface = null
+pub fn has_picture [] bool [ = image ne 0 or surface ne null ]
+fn kept_file [] str [ = text.join notes.place, '/behind.png' ]
+fn forget [] int [
+    if [image ne 0] [ image_free image ]
+    image = 0
+    if [surface] [ cairo_surface_destroy surface ]
+    surface = null
+    = 0
+]
+# Reads the kept picture. It is a PNG that is no larger than a screen.
+pub fn load [] bool [
+    forget []
+    str file = kept_file []
+    if [not fs.exists file] [ = false ]
+    ptr char s = cairo_image_surface_create_from_png file
+    if [[cairo_surface_status s] ne 0] [
+        cairo_surface_destroy s
+        = false
+    ]
+    surface = s
+    image_w = cairo_image_surface_get_width s
+    image_h = cairo_image_surface_get_height s
+    = true
+]
+fn ready [] bool [
+    if [image ne 0] [
+        if [not [image_lost image]] [ = true ]
+        image_free image
+        image = 0
+        if [not surface] [ load [] ]
+    ]
+    if [not surface] [ = false ]
+    image = image_new image_w, image_h
+    if [image eq 0] [ = false ]
+    image_put image, [cairo_image_surface_get_data surface], image_w, image_h
+    # The screen has it now, and it can be read again.
+    cairo_surface_destroy surface
+    surface = null
+    = true
+]
+# Makes the kept picture from any file. False when nothing here can read it.
+pub fn take [str file] bool [
+    str out = kept_file []
+    str new = text.join notes.place, '/behind.new.png'
+    fs.remove new
+    int way = 0
+    while [way lt 3 and not fs.exists new] [
+        if [way eq 0 and run.has 'gdk-pixbuf-thumbnailer'] [
+            run.begin 'gdk-pixbuf-thumbnailer'
+            run.arg '-s'
+            run.arg '2560'
+            run.arg file
+            run.arg new
+            run.answer 30000
+        ]
+        if [way eq 1 and run.has 'ffmpeg'] [
+            run.begin 'ffmpeg'
+            run.arg '-v'
+            run.arg 'quiet'
+            run.arg '-y'
+            run.arg '-i'
+            run.arg file
+            run.arg '-frames:v'
+            run.arg '1'
+            run.arg '-vf'
+            run.arg 'scale=w=min(2560\\,iw):h=-1'
+            run.arg new
+            run.answer 30000
+        ]
+        if [way eq 2 and run.has 'magick'] [
+            run.begin 'magick'
+            run.arg file
+            run.arg '-auto-orient'
+            run.arg '-resize'
+            run.arg '2560x2560>'
+            run.arg new
+            run.answer 30000
+        ]
+        way = way add 1
+    ]
+    if [not fs.exists new and text.ends [text.small file], '.png'] [ fs.copy file, new ]
+    if [not fs.exists new] [ = false ]
+    ptr char s = cairo_image_surface_create_from_png new
+    bool ok = [cairo_surface_status s] eq 0
+    cairo_surface_destroy s
+    if [not ok] [
+        fs.remove new
+        = false
+    ]
+    fs.rename new, out
+    = load []
+]
+# Fills a place with the picture, cut where it is too long.
+fn cover [float x, float y, float w, float h, float left, float width] int [
+    float k = kit.high [w div image_w], [h div image_h]
+    float pw = w div k
+    float ph = h div k
+    float sx = [image_w sub pw] div 2.0 add [[left sub x] div k]
+    float sy = [image_h sub ph] div 2.0
+    = paint_image_part image, sx, sy, [width div k], ph, left, y, width, h, 255, true
+]
+pub fn small_picture [float x, float y, float w, float h] bool [
+    if [not ready []] [ = false ]
+    cover x, y, w, h, x, w
+    = true
+]
+pub fn paint [] int [
+    float w = [stage_w []] add 0.0
+    float h = [stage_h []] add 0.0
+    float a = page.left sub 24.0
+    float b = page.left add page.wide add 24.0
+    if [notes.behind eq 0 or a le 0.0] [ = 0 ]
+    if [notes.behind eq 1] [
+        int color = 2056015
+        if [kit.dark] [ color = 1326901 ]
+        mat 0.0, 0.0, a, h, 0.0, 0.0, 80.0, color
+        = mat b, 0.0, [w sub b], h, 0.0, 0.0, 80.0, color
+    ]
+    if [not ready []] [ = 0 ]
+    cover 0.0, 0.0, w, h, 0.0, a
+    cover 0.0, 0.0, w, h, b, [w sub b]
+    if [kit.dark] [
+        paint_fill 0.0, 0.0, a, h, 0, 71
+        paint_fill b, 0.0, [w sub b], h, 0, 71
+    ]
+    = 0
+]

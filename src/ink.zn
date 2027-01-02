@@ -1,0 +1,363 @@
+# The drawings of art.zn: the pencil and the name. Their curves become points
+# once, and then they can be stretched, turned and drawn a part at a time.
+use 'rve' only [paint_shape, paint_poly]
+use './text.zn' as text
+use './kit.zn' as kit
+use './art.zn' as art
+
+struct Piece [
+    int role
+    float thick
+    int first
+    int count
+    bool closed
+    float long
+]
+struct Drawing [
+    str data
+    int first
+    int count
+]
+ptr Drawing drawings = null
+int drawing_count = 0
+ptr Piece pieces = null
+int piece_count = 0
+ptr float points = null
+int point_count = 0
+int most_points = 6000
+ptr float moved = null
+
+extern fn sqrt [float x] float
+extern fn sin [float x] float
+extern fn cos [float x] float
+
+str path = ''
+int at = 0
+fn skip [] int [
+    int c = text.byte path, at
+    while [c eq 32 or c eq 44] [
+        at = at add 1
+        c = text.byte path, at
+    ]
+    = c
+]
+fn number [] float [
+    skip []
+    float sign = 1.0
+    if [[text.byte path, at] eq 45] [
+        sign = -1.0
+        at = at add 1
+    ]
+    float v = 0.0
+    int c = text.byte path, at
+    while [c ge 48 and c le 57] [
+        v = v mul 10.0 add [c sub 48]
+        at = at add 1
+        c = text.byte path, at
+    ]
+    if [c eq 46] [
+        float k = 0.1
+        at = at add 1
+        c = text.byte path, at
+        while [c ge 48 and c le 57] [
+            v = v add [k mul [c sub 48]]
+            k = k mul 0.1
+            at = at add 1
+            c = text.byte path, at
+        ]
+    ]
+    = v mul sign
+]
+fn point [float x, float y] int [
+    if [point_count ge most_points] [ = 0 ]
+    points[point_count mul 2] = x
+    points[point_count mul 2 add 1] = y
+    point_count = point_count add 1
+    = 0
+]
+float px = 0.0
+float py = 0.0
+fn cubic [float x1, float y1, float x2, float y2, float x3, float y3] int [
+    float w = kit.abs [x3 sub px]
+    float h = kit.abs [y3 sub py]
+    int n = 5 add [[[w add h] div 6.0] as int]
+    if [n gt 24] [ n = 24 ]
+    int i = 1
+    while [i le n] [
+        float t = [i add 0.0] div n
+        float s = 1.0 sub t
+        float a = s mul s mul s
+        float b = 3.0 mul s mul s mul t
+        float c = 3.0 mul s mul t mul t
+        float d = t mul t mul t
+        point [a mul px add [b mul x1] add [c mul x2] add [d mul x3]], [a mul py add [b mul y1] add [c mul y2] add [d mul y3]]
+        i = i add 1
+    ]
+    px = x3
+    py = y3
+    = 0
+]
+fn end_piece [int role, float thick, int first, bool closed] int [
+    if [point_count sub first lt 2] [ = 0 ]
+    float long = 0.0
+    int i = first add 1
+    while [i lt point_count] [
+        float dx = points[i mul 2] sub points[i mul 2 sub 2]
+        float dy = points[i mul 2 add 1] sub points[i mul 2 sub 1]
+        long = long add [sqrt [dx mul dx add [dy mul dy]]]
+        i = i add 1
+    ]
+    pieces[piece_count] = Piece [role, thick, first, [point_count sub first], closed, long]
+    piece_count = piece_count add 1
+    = 0
+]
+fn load [str data] int [
+    if [not drawings] [
+        drawings = sys.alloc 16
+        pieces = sys.alloc 96
+        points = sys.alloc [most_points mul 2]
+        moved = sys.alloc [most_points mul 2]
+    ]
+    int i = 0
+    while [i lt drawing_count] [
+        if [[drawings[i].data as ptr int] eq [data as ptr int]] [ = i ]
+        i = i add 1
+    ]
+    int began = piece_count
+    path = data
+    at = 0
+    int role = 0
+    float thick = 0.0
+    int first = point_count
+    int command = 0
+    float sx = 0.0
+    float sy = 0.0
+    bool closed = false
+    while [true] [
+        int c = skip []
+        if [role eq 0] [
+            role = c
+            at = at add 1
+            thick = 0.0
+            if [[text.byte path, at] ne 32] [ thick = number [] ]
+            c = skip []
+        ]
+        if [c eq 0 or c eq 124] [
+            end_piece role, thick, first, closed
+            first = point_count
+            closed = false
+            role = 0
+            if [c eq 0] [ break ]
+            at = at add 1
+            continue
+        ]
+        if [c ge 65] [
+            command = c
+            at = at add 1
+            if [c eq 90] [
+                closed = true
+                continue
+            ]
+            if [c eq 77] [
+                end_piece role, thick, first, closed
+                first = point_count
+                closed = false
+            ]
+        ]
+        if [command eq 77 or command eq 76] [
+            px = number []
+            py = number []
+            point px, py
+            command = 76
+        ]
+        if [command eq 72] [
+            px = number []
+            point px, py
+        ]
+        if [command eq 86] [
+            py = number []
+            point px, py
+        ]
+        if [command eq 67] [
+            float x1 = number []
+            float y1 = number []
+            float x2 = number []
+            float y2 = number []
+            float x3 = number []
+            float y3 = number []
+            cubic x1, y1, x2, y2, x3, y3
+        ]
+        if [command eq 81] [
+            float x1 = number []
+            float y1 = number []
+            float x3 = number []
+            float y3 = number []
+            cubic [px add [[x1 sub px] mul 2.0 div 3.0]], [py add [[y1 sub py] mul 2.0 div 3.0]], [x3 add [[x1 sub x3] mul 2.0 div 3.0]], [y3 add [[y1 sub y3] mul 2.0 div 3.0]], x3, y3
+        ]
+    ]
+    drawings[drawing_count] = Drawing [data, began, [piece_count sub began]]
+    drawing_count = drawing_count add 1
+    = drawing_count sub 1
+]
+
+# Where the next drawing goes: x and y by a, b, c, d, and then moved.
+float a = 1.0
+float b = 0.0
+float c = 0.0
+float d = 1.0
+float e = 0.0
+float f = 0.0
+# Lines get thicker by this.
+float grow = 1.0
+pub fn plain [float x, float y, float scale] int [
+    a = scale
+    b = 0.0
+    c = 0.0
+    d = scale
+    e = x
+    f = y
+    grow = scale
+    = 0
+]
+# Turned by degrees around x, y.
+pub fn turned [float x, float y, float degrees] int [
+    float r = degrees mul 0.01745329252
+    a = cos r
+    b = sin r
+    c = 0.0 sub b
+    d = a
+    e = x
+    f = y
+    grow = 1.0
+    = 0
+]
+pub int body = 0
+pub int ink = 0
+pub bool outline = false
+fn color_of [int role] int [
+    if [role eq 98] [ = body ]
+    if [role eq 119] [ = kit.wood ]
+    if [role eq 114] [ = kit.rubber ]
+    if [role eq 103] [ = kit.ring ]
+    = ink
+]
+fn piece [int i, float ox, float oy, float sx, float part, int alpha] int [
+    Piece p = pieces[i]
+    if [outline and p.thick eq 0.0 and p.role ne 105] [ = 0 ]
+    if [not outline and p.role eq 101] [ = 0 ]
+    int n = 0
+    float left = p.long mul part
+    int k = 0
+    float lx = 0.0
+    float ly = 0.0
+    while [k lt p.count] [
+        float x = points[[p.first add k] mul 2]
+        float y = points[[p.first add k] mul 2 add 1]
+        if [part lt 1.0 and k gt 0] [
+            float dx = x sub lx
+            float dy = y sub ly
+            float l = sqrt [dx mul dx add [dy mul dy]]
+            if [l gt left] [
+                x = lx add [dx mul left div l]
+                y = ly add [dy mul left div l]
+                k = p.count
+            ]
+            left = left sub l
+        ]
+        lx = x
+        ly = y
+        x = x mul sx add ox
+        y = y add oy
+        moved[n mul 2] = a mul x add [c mul y] add e
+        moved[n mul 2 add 1] = b mul x add [d mul y] add f
+        n = n add 1
+        k = k add 1
+    ]
+    if [p.thick gt 0.0] [ = paint_poly moved, n, p.closed, [p.thick mul grow], [color_of p.role], alpha ]
+    = paint_shape moved, n, [color_of p.role], alpha
+]
+# Draws all of it, moved by ox, oy and stretched to the side by sx.
+pub fn draw [str data, float ox, float oy, float sx, int alpha] int [
+    int k = load data
+    int i = 0
+    while [i lt drawings[k].count] [
+        piece [drawings[k].first add i], ox, oy, sx, 1.0, alpha
+        i = i add 1
+    ]
+    = 0
+]
+# Draws the first part of a line, from 0 to 1.
+pub fn draw_part [str data, float part, int alpha] int [
+    if [part le 0.0] [ = 0 ]
+    int k = load data
+    = piece drawings[k].first, 0.0, 0.0, 1.0, part, alpha
+]
+pub float end_x = 0.0
+pub float end_y = 0.0
+# Where that part ends.
+pub fn end_of [str data, float part] int [
+    int k = load data
+    Piece p = pieces[drawings[k].first]
+    float left = p.long mul part
+    end_x = points[p.first mul 2]
+    end_y = points[p.first mul 2 add 1]
+    int i = 1
+    while [i lt p.count] [
+        float dx = points[[p.first add i] mul 2] sub end_x
+        float dy = points[[p.first add i] mul 2 add 1] sub end_y
+        float l = sqrt [dx mul dx add [dy mul dy]]
+        if [l gt left] [
+            if [l gt 0.0] [
+                end_x = end_x add [dx mul left div l]
+                end_y = end_y add [dy mul left div l]
+            ]
+            = 0
+        ]
+        left = left sub l
+        end_x = end_x add dx
+        end_y = end_y add dy
+        i = i add 1
+    ]
+    = 0
+]
+
+pub fn dress [int k, int line] int [
+    outline = k eq 5
+    if [k gt 5] [ k = 0 ]
+    body = kit.color_of_pencil k
+    ink = line
+    = 0
+]
+# A pencil from its tip at x to the end, with its middle at y. `long` is the
+# part between, and the whole is 44 longer.
+pub fn pencil [float x, float y, float long, float degrees, int k, int line, int alpha] int [
+    dress k, line
+    turned x, y, degrees
+    if [long lt 0.0] [ long = 0.0 ]
+    draw art.pencil_head, 0.0, -8.0, 1.0, alpha
+    draw art.pencil_mid, 23.0, -8.0, [long div 100.0], alpha
+    = draw art.pencil_end, [22.0 add long], -8.0, 1.0, alpha
+]
+
+# The thick pencil that writes the name, with its tip at x, y.
+pub fn writer [float x, float y, float degrees, float scale, int k, int line, int alpha] int [
+    dress k, line
+    turned x, y, degrees
+    a = a mul scale
+    b = b mul scale
+    c = c mul scale
+    d = d mul scale
+    grow = scale
+    = draw art.logo_pencil, -2.6, -8.2, 1.0, alpha
+]
+# A line that somebody else has the points of, moved by x, y.
+pub fn path_line [ptr float xy, int count, float x, float y, float thick, int color, int alpha] int [
+    if [not moved] [ moved = sys.alloc [most_points mul 2] ]
+    int i = 0
+    while [i lt count] [
+        moved[i mul 2] = xy[i mul 2] add x
+        moved[i mul 2 add 1] = xy[i mul 2 add 1] add y
+        i = i add 1
+    ]
+    = paint_poly moved, count, false, thick, color, alpha
+]

@@ -1,0 +1,424 @@
+# The desk under the page: how many words there are, the pencil that gets
+# shorter, and the line it drew. Pulled to the left it takes the note back.
+use 'rve' only [stage_w, stage_h, paint_poly, paint_round, paint_gradient_alpha, paint_fill, text_measure, text_numbers, text_words, cursor_grab, cursor_hand]
+use './text.zn' as text
+use './kit.zn' as kit
+use './doc.zn' as doc
+use './notes.zn' as notes
+use './page.zn' as page
+use './edit.zn' as edit
+use './ink.zn' as ink
+use './toast.zn' as toast
+use './words.zn' as say
+use './ids.zn' as ids
+
+# The step the page shows while it is in the past, or -1.
+pub int past = -1
+pub float now_x = 0.0
+float x = 0.0
+pub bool busy = false
+bool grabbed = false
+bool moved_it = false
+float grab_from = 0.0
+float grab_x = 0.0
+int back_ms = 0
+pub bool asks = false
+int asks_since = 0
+str when = ''
+
+fn wide [] float [ = page.wide ]
+fn measure [] int [
+    float used = [[notes.written []] mod 1000] div 1000.0
+    float full = kit.low 150.0, [[wide []] mul 0.36]
+    float body = 26.0 add [[1.0 sub used] mul [full sub 26.0]]
+    long = body
+    now_x = kit.high 40.0, [[wide []] sub body sub 44.0]
+    = 0
+]
+float long = 100.0
+
+# ---- The past -------------------------------------------------------------
+
+ptr str lines = null
+int line_count = 0
+int line_room = 0
+# How many words are selected.
+int picked_at = 0
+int picked_n = 0
+fn picked_words [] int [
+    int at = [[doc.version mul 31 add doc.ap] mul 31 add doc.ab] mul 31 add doc.cp
+    at = at mul 4093 add doc.cb
+    if [at eq picked_at] [ = picked_n ]
+    str s = doc.plain true
+    picked_n = text_words s
+    sys.free s
+    picked_at = at
+    = picked_n
+]
+fn read_lines [str s] int [
+    int i = 0
+    while [i lt line_count] [
+        sys.free lines[i]
+        i = i add 1
+    ]
+    line_count = 0
+    int n = str.len s
+    i = 0
+    while [i lt n] [
+        str line = text.trim [text.line_words s, i]
+        i = text.next_line
+        if [[str.len line] eq 0] [ continue ]
+        if [line_count eq line_room] [
+            int more = line_room mul 2 add 64
+            ptr str next = sys.alloc more
+            int k = 0
+            while [k lt line_count] [
+                next[k] = lines[k]
+                k = k add 1
+            ]
+            if [lines] [ sys.free lines ]
+            lines = next
+            line_room = more
+        ]
+        lines[line_count] = text.own line
+        line_count = line_count add 1
+    ]
+    = 0
+]
+fn is_gone [int i] bool [
+    int kind = doc.list[i].kind
+    if [not doc.is_head kind and kind ne doc.p and kind ne doc.quote and kind ne doc.pre] [ = false ]
+    str s = text.trim [doc.all_of i]
+    if [[str.len s] le 10] [ = false ]
+    int k = 0
+    while [k lt line_count] [
+        if [str.starts lines[k], s] [ = false ]
+        if [[str.len lines[k]] gt 10 and str.starts s, lines[k]] [ = false ]
+        k = k add 1
+    ]
+    = true
+]
+pub fn when_was [int t] str [
+    int now = text.now []
+    int min = [now sub t add 30] div 60
+    if [min lt 1] [ = say.w_just [] ]
+    if [min lt 60] [ = say.w_ago [text.number min] ]
+    str clock = text.clock t
+    if [[text.day_of t] eq [text.day_of now]] [ = clock ]
+    text.open_date t
+    str day = say.day_short text.week
+    if [now sub t gt 518400] [ day = say.date_short text.week, text.month, text.day ]
+    = text.join [text.join day, ' '], clock
+]
+pub fn steps [] int [ = notes.steps notes.cur ]
+pub fn go_back [int i] int [
+    int n = steps []
+    if [i gt n] [ i = n ]
+    if [i lt 0] [ i = 0 ]
+    if [past lt 0] [
+        read_lines notes.all[notes.cur].now
+        page.past = true
+        edit.rest []
+        edit.close_slash []
+    ]
+    past = i
+    str s = notes.form_at notes.cur, i
+    edit.show s
+    sys.free s
+    int k = 0
+    while [k lt doc.count] [
+        if [is_gone k] [
+            doc.list[k].gone = true
+            doc.list[k].fresh = false
+        ]
+        k = k add 1
+    ]
+    when = say.w_now []
+    if [i ne n] [ when = when_was notes.all[notes.cur].steps[i].t ]
+    when = text.own when
+    kit.dirty = true
+    = 0
+]
+pub fn leave_past [bool draw] int [
+    if [past lt 0] [ = 0 ]
+    past = -1
+    page.past = false
+    busy = false
+    asks = false
+    x = now_x
+    back_ms = 520
+    kit.dirty = true
+    if [draw] [ edit.show_current [] ]
+    = 0
+]
+pub fn use_past [] int [
+    if [past lt 0] [ = 0 ]
+    str s = notes.form_at notes.cur, past
+    int was = notes.all[notes.cur].at
+    leave_past false
+    edit.show s
+    sys.free s
+    doc.put_caret [doc.count sub 1], 1000000000
+    edit.keep false
+    edit.words = doc.words []
+    = toast.offer [say.w_kept []], [say.w_undo []], toast.past_back, was, null
+]
+# A line that was deleted goes under the line it used to be under.
+pub fn bring_back [int i] int [
+    ptr text.Text t = text.new []
+    doc.write_part t, i, 0, doc.list[i].n
+    str form = text.take t
+    text.free t
+    int n = i
+    ptr str above = sys.alloc [n add 1]
+    int k = 0
+    while [k lt n] [
+        str s = doc.words_of [i sub 1 sub k], 0, doc.list[i sub 1 sub k].n
+        above[k] = text.own s
+        k = k add 1
+    ]
+    leave_past true
+    int to = doc.count
+    k = 0
+    while [k lt n and to eq doc.count] [
+        int j = 0
+        while [j lt doc.count and [str.len above[k]] gt 0] [
+            if [str.eq [doc.all_of j], above[k]] [
+                to = j add 1
+                if [doc.list[j].kind eq doc.cell] [ to = doc.table_end j ]
+                if [doc.is_list doc.list[j].kind] [
+                    while [to lt doc.count] [
+                        if [doc.list[to].kind ne doc.list[j].kind] [ break ]
+                        to = to add 1
+                    ]
+                ]
+                break
+            ]
+            j = j add 1
+        ]
+        if [j lt doc.count] [ break ]
+        k = k add 1
+    ]
+    k = 0
+    while [k lt n] [
+        sys.free above[k]
+        k = k add 1
+    ]
+    sys.free above
+    doc.read_at to, form
+    sys.free form
+    doc.put_caret to, 1000000000
+    edit.keep false
+    edit.words = doc.words []
+    page.go_to to, 0
+    = toast.offer [say.w_back []], [say.w_undo []], toast.take_back, 0, null
+]
+
+# ---- The mouse and the keys on the pencil ---------------------------------
+
+pub fn grab [] int [
+    grabbed = true
+    moved_it = false
+    grab_from = kit.mx
+    grab_x = x
+    back_ms = 0
+    = 0
+]
+pub fn drag [] bool [
+    if [not grabbed] [ = false ]
+    float by = kit.mx sub grab_from
+    if [not moved_it and [kit.abs by] lt 4.0] [ = true ]
+    if [not moved_it] [
+        moved_it = true
+        busy = true
+        asks = false
+    ]
+    x = kit.between [grab_x add by], 0.0, now_x
+    int i = [x div now_x mul [steps []] add 0.5] as int
+    if [i ne past] [ go_back i ]
+    kit.dirty = true
+    = true
+]
+# Lets go. True when it was only pressed, which opens the day.
+pub fn let_go [] bool [
+    if [not grabbed] [ = false ]
+    grabbed = false
+    busy = false
+    kit.dirty = true
+    if [not moved_it] [ = past lt 0 ]
+    if [now_x sub x lt 8.0 or past eq [steps []]] [ leave_past true ] else [ ask_now [] ]
+    = false
+]
+fn ask_now [] int [
+    if [not asks] [ asks_since = kit.now ]
+    asks = true
+    = 0
+]
+pub fn step [int by] int [
+    int from = past
+    if [from lt 0] [ from = steps [] ]
+    go_back [from add by]
+    int n = steps []
+    if [n lt 1] [ n = 1 ]
+    x = [past add 0.0] div n mul now_x
+    back_ms = 0
+    if [past eq [steps []]] [ = leave_past true ]
+    = ask_now []
+]
+
+# ---- Drawing --------------------------------------------------------------
+
+ptr float line = null
+int line_points = 0
+int line_turns = 0
+float line_wide = 0.0
+int line_note = -1
+int seed = 7
+fn any [] float [
+    seed = [seed mul 1103515245 add 12345] band 2147483647
+    = seed div 2147483647.0
+]
+# The line the pencil drew: high where much was written, flat where little was.
+fn make_line [] int [
+    if [line_turns eq edit.turns and line_wide eq now_x and line_note eq notes.cur] [ = 0 ]
+    line_turns = edit.turns
+    line_wide = now_x
+    line_note = notes.cur
+    int many = [now_x div 5.0 add 0.5] as int
+    if [many gt 300] [ many = 300 ]
+    if [not line] [ line = sys.alloc 4000 ]
+    int n = steps []
+    int note = notes.cur
+    str id = notes.all[note].id
+    seed = 7
+    int i = 0
+    while [i lt str.len id] [
+        seed = seed mul 31 add [text.byte id, i]
+        i = i add 1
+    ]
+    line_points = 0
+    float px = 0.0
+    float py = 22.0
+    i = 0
+    while [i le many] [
+        int from = [[i sub 1] mul n] div many
+        int to = [i mul n] div many
+        float d = 0.0
+        if [i gt 0] [
+            if [from lt 0] [ from = 0 ]
+            d = kit.abs [[notes.all[note].steps[to].size sub notes.all[note].steps[from].size] add 0.0]
+        ]
+        float end = kit.low 1.0, [kit.low [i div 3.0], [[many sub i] div 3.0]]
+        float up = -1.0
+        if [i mod 2 eq 1] [ up = 1.0 ]
+        float qx = [i add 0.0] div many mul now_x
+        float qy = 22.0 add [up mul end mul [1.2 add [[kit.low 9.0, [d div 5.0]] mul [0.55 add [[any []] mul 0.45]]]]]
+        if [i eq 0] [ add_point qx, qy ]
+        else [
+            float m = [px add qx] div 2.0
+            int k = 1
+            while [k le 5] [
+                float t = k div 5.0
+                float s = 1.0 sub t
+                float a = s mul s mul s
+                float b = 3.0 mul s mul s mul t
+                float c = 3.0 mul s mul t mul t
+                float e = t mul t mul t
+                add_point [a mul px add [b mul m] add [c mul m] add [e mul qx]], [[a add b] mul py add [[c add e] mul qy]]
+                k = k add 1
+            ]
+        ]
+        px = qx
+        py = qy
+        i = i add 1
+    ]
+    = 0
+]
+fn add_point [float px, float py] int [
+    if [line_points ge 1999] [ = 0 ]
+    line[line_points mul 2] = px
+    line[line_points mul 2 add 1] = py
+    line_points = line_points add 1
+    = 0
+]
+ptr float shown = null
+fn draw_line [float left, float y, float to, int alpha] int [
+    if [alpha eq 0] [ = 0 ]
+    make_line []
+    if [not shown] [ shown = sys.alloc 4000 ]
+    int i = 0
+    while [i lt line_points] [
+        if [line[i mul 2] gt to add 6.0] [ break ]
+        shown[i mul 2] = left add line[i mul 2]
+        shown[i mul 2 add 1] = y add line[i mul 2 add 1]
+        i = i add 1
+    ]
+    kit.clip [left sub 1.0], y, [to add 2.0], 44.0
+    paint_poly shown, i, false, 1.8, kit.tx, alpha
+    = kit.unclip []
+]
+
+pub fn paint [] int [
+    measure []
+    if [past lt 0 and not grabbed] [ x = now_x ]
+    float h = [stage_h []] add 0.0
+    float left = page.left
+    float y = h sub 60.0
+    if [notes.behind eq 0] [ paint_gradient_alpha 0.0, [h sub 84.0], [[stage_w []] add 0.0], 28.6, 0.0, kit.bg, 0, kit.bg, 255, true ]
+    else [ paint_gradient_alpha [left sub 24.0], [h sub 84.0], [[wide []] add 48.0], 28.6, 0.0, kit.bg, 0, kit.bg, 255, true ]
+    if [notes.behind eq 0] [ paint_fill 0.0, [h sub 55.4], [[stage_w []] add 0.0], 56.0, kit.bg, 255 ]
+    else [ paint_fill [left sub 24.0], [h sub 55.4], [[wide []] add 48.0], 56.0, kit.bg, 255 ]
+
+    bool over = kit.hot ids.pencil, 0
+    bool gone = busy or past ge 0
+    float at = kit.go 5001, x, back_ms, kit.soft_out
+    float count_a = 1.0
+    float line_a = 0.0
+    if [gone or over or kit.focused ids.pencil, 0] [
+        count_a = 0.0
+        line_a = 1.0
+    ]
+    count_a = kit.go 5002, count_a, 160, kit.ease
+    line_a = kit.go 5003, line_a, 200, kit.ease
+    draw_line left, y, at, [kit.light line_a]
+    if [count_a gt 0.0] [
+        text_numbers true
+        str words = say.w_count [text.commas edit.words]
+        if [doc.selected []] [ words = say.w_picked [text.commas [picked_words []]], [text.commas edit.words] ]
+        float w = [text_measure words, 13.0, 400] add 20.0
+        float lit = kit.over 5004, [kit.hot ids.count, 0]
+        if [lit gt 0.0] [ paint_round [left sub 10.0], [y add 2.0], w, 40.0, 10.0, kit.s2, [kit.light [lit mul count_a]] ]
+        kit.words left, [y add 22.0], words, 13.0, 400, [kit.mix kit.tx, kit.mu, lit], [kit.light count_a]
+        text_numbers false
+        if [not gone] [ kit.zone ids.count, 0, [left sub 10.0], [y add 2.0], w, 40.0, 10.0 ]
+    ]
+    float when_a = 0.0
+    if [gone] [ when_a = 1.0 ]
+    when_a = kit.go 5005, when_a, 160, kit.ease
+    if [when_a gt 0.0] [
+        text_numbers true
+        kit.words [left add at add 2.0], [y sub 10.0], when, 13.0, 600, kit.tx, [kit.light when_a]
+        text_numbers false
+    ]
+    float now_long = kit.go 5006, long, 500, kit.ease
+    float lean = 0.0
+    if [edit.lean_until gt kit.now] [
+        lean = edit.lean
+        kit.later [edit.lean_until sub kit.now]
+    ]
+    lean = kit.go 5007, lean, 120, kit.ease
+    ink.pencil [left add at], [y add 22.0], now_long, lean, notes.pencil, kit.tx, 255
+    if [page.above ge 0.0] [ kit.zone_field ids.pencil, 0, [left add at], y, [now_long add 44.0], 44.0, 10.0, cursor_grab ]
+    if [asks] [
+        float k = kit.bend kit.soft_out, [kit.part asks_since, 0, 300]
+        str a = say.w_to_now []
+        str b = say.w_use []
+        float aw = kit.button_w a, 14.0, 16.0
+        float bw = kit.button_w b, 14.0, 16.0
+        float bx = [[stage_w []] sub aw sub bw sub 8.0] div 2.0
+        float by = h sub 144.0 add [10.0 mul [1.0 sub k]]
+        kit.button ids.then_now, 0, bx, by, aw, 40.0, a, 14.0, 4
+        kit.button ids.then_use, 0, [bx add aw add 8.0], by, bw, 40.0, b, 14.0, 0
+    ]
+    = 0
+]

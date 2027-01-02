@@ -1,0 +1,1477 @@
+# Markdown and addresses. What comes in becomes the string form of a note.
+use './text.zn' as text
+use './doc.zn' as doc
+
+fn is_word [int c] bool [ = [c ge 48 and c le 57] or [c ge 65 and c le 90] or c eq 95 or [c ge 97 and c le 122] or c ge 128 ]
+fn is_letter [int c] bool [ = [c ge 65 and c le 90] or [c ge 97 and c le 122] ]
+fn is_digit [int c] bool [ = c ge 48 and c le 57 ]
+
+# The address, if it is one a page may open, or null. It lasts as long as a
+# text.temp.
+pub fn good_url [str given] str [
+    str s = text.trim given
+    int n = str.len s
+    if [n eq 0 or n gt 2000] [ = null ]
+    int i = 0
+    int at = 0 sub 1
+    int colon = 0 sub 1
+    while [i lt n] [
+        int c = text.byte s, i
+        if [text.is_space c or c lt 32] [ = null ]
+        if [c eq 64 and at lt 0] [ at = i ]
+        if [c eq 58 and colon lt 0] [ colon = i ]
+        i = i add 1
+    ]
+    str low = text.small s
+    bool mail = str.starts low, 'mailto:'
+    if [mail or [at gt 0 and colon lt 0 and [text.find s, '/', 0] lt 0]] [
+        int from = 0
+        if [mail] [ from = 7 ]
+        if [at le from or [text.find s, '@', [at add 1]] ge 0] [ = null ]
+        int dot = n sub 1
+        while [dot gt at and [text.byte s, dot] ne 46] [ dot = dot sub 1 ]
+        if [dot le at add 1 or n sub dot lt 3] [ = null ]
+        if [mail] [ = s ]
+        = text.join 'mailto:', s
+    ]
+    int host = 0
+    if [str.starts low, 'http://'] [ host = 7 ]
+    if [str.starts low, 'https://'] [ host = 8 ]
+    if [host eq 0] [
+        # Another kind of address is not opened, but a port is not a kind.
+        if [colon gt 0 and is_letter [text.byte s, 0] and not is_digit [text.byte s, [colon add 1]]] [ = null ]
+        s = text.join 'https://', s
+        host = 8
+        n = n add 8
+    ]
+    int end = host
+    int dot = 0 sub 1
+    bool numbers = true
+    while [end lt n] [
+        int c = text.byte s, end
+        if [c eq 47 or c eq 63 or c eq 35 or c eq 58] [ break ]
+        if [c eq 46] [ dot = end ]
+        else [ if [not is_digit c] [ numbers = false ] ]
+        end = end add 1
+    ]
+    if [end eq host] [ = null ]
+    if [end sub host eq 9 and text.same_at low, [host sub [[str.len s] sub [str.len low]]], 'localhost'] [ = s ]
+    if [numbers] [ = s ]
+    if [dot lt host add 1 or end sub dot lt 3] [ = null ]
+    if [end eq n] [ s = text.join s, '/' ]
+    = s
+]
+# Is it an address on the web, one to write to, or a place beside the file?
+fn safe_url [str url] bool [
+    int n = str.len url
+    if [n gt 2000] [ = false ]
+    int i = 0
+    while [i lt n] [
+        int c = text.byte url, i
+        if [c lt 33] [ = false ]
+        if [c eq 47 or c eq 35 or c eq 63] [ = true ]
+        if [c eq 58] [
+            str kind = text.small [text.part url, 0, i]
+            = str.eq kind, 'http' or str.eq kind, 'https' or str.eq kind, 'mailto'
+        ]
+        i = i add 1
+    ]
+    = true
+]
+pub fn short_url [str url] str [
+    int from = 0
+    int to = str.len url
+    if [str.starts url, 'http://'] [ from = 7 ]
+    if [str.starts url, 'https://'] [ from = 8 ]
+    if [from gt 0 and text.same_at url, from, 'www.'] [ from = from add 4 ]
+    if [str.starts url, 'mailto:'] [ from = 7 ]
+    if [to gt from and [text.byte url, [to sub 1]] eq 47] [ to = to sub 1 ]
+    = text.part url, from, to
+]
+
+# ---- In -------------------------------------------------------------------
+
+fn look [ptr text.Text t, int bits] int [
+    text.put t, 1
+    = text.put t, [64 bor bits]
+]
+# May a \ stand in front of this one to say that it means itself? Others keep
+# their \, as in the names of files.
+fn plain_sign [int c] bool [
+    = match c [
+        is 42 [ true ]
+        is 126 [ true ]
+        is 61 [ true ]
+        is 91 [ true ]
+        is 93 [ true ]
+        is 92 [ true ]
+        is 96 [ true ]
+        is 35 [ true ]
+        is 45 [ true ]
+        is 43 [ true ]
+        is 46 [ true ]
+        is 41 [ true ]
+        is 62 [ true ]
+        is 124 [ true ]
+        is 58 [ true ]
+        is 95 [ true ]
+        else [ false ]
+    ]
+]
+fn run_of [str s, int i, int to] int [
+    int c = text.byte s, i
+    int n = 0
+    while [i add n lt to] [
+        if [[text.byte s, [i add n]] ne c] [ = n ]
+        n = n add 1
+    ]
+    = n
+]
+# How many bytes from here are no marks whatever they are: a sign after a \, or
+# all of `code`.
+fn as_is [str s, int i, int to] int [
+    int c = text.byte s, i
+    if [c eq 92 and i add 1 lt to] [
+        if [plain_sign [text.byte s, [i add 1]]] [ = 2 ]
+        = 0
+    ]
+    if [c ne 96] [ = 0 ]
+    int n = run_of s, i, to
+    int k = i add n
+    while [k lt to] [
+        if [[text.byte s, k] ne 96] [
+            k = k add 1
+            continue
+        ]
+        int m = run_of s, k, to
+        k = k add m
+        if [m eq n] [ = k sub i ]
+    ]
+    = n
+]
+# Where n marks c that are open end, or -1. Stars may stand in stars.
+fn closing [str s, int from, int to, int c, int n] int [
+    int i = from
+    bool one = false
+    bool two = false
+    while [i lt to] [
+        int skip = as_is s, i, to
+        if [skip gt 0] [
+            i = i add skip
+            continue
+        ]
+        if [[text.byte s, i] ne c] [
+            i = i add 1
+            continue
+        ]
+        int r = run_of s, i, to
+        bool after_word = i gt from
+        if [after_word] [ after_word = not text.is_space [text.byte s, [i sub 1]] ]
+        if [n eq 2] [
+            if [c eq 42 and r eq 1] [ one = not one ]
+            if [c eq 42 and r eq 3 and one] [ = i add 1 ]
+            if [r ge 2 and i gt from] [ = i ]
+        ] else [
+            if [r eq 2] [ two = not two ]
+            if [r eq 1 and after_word] [ = i ]
+            if [r ge 3 and after_word] [
+                if [two] [ = i add 2 ]
+                = i
+            ]
+        ]
+        i = i add r
+    ]
+    = 0 sub 1
+]
+# Letters and numbers. A _ between two of them is part of a name.
+fn in_word [str s, int i, int from, int to] bool [
+    if [i lt from or i ge to] [ = false ]
+    int c = text.byte s, i
+    = c ne 95 and [is_word c]
+]
+# Where the n _ that begin before this end, or -1.
+fn closing_low [str s, int i, int to, int n] int [
+    int from = i
+    while [i lt to] [
+        int skip = as_is s, i, to
+        if [skip gt 0] [
+            i = i add skip
+            continue
+        ]
+        # Not in an address.
+        if [[text.byte s, i] eq 93 and [text.byte s, [i add 1]] eq 40] [
+            while [i lt to and [text.byte s, i] ne 41] [ i = i add 1 ]
+            continue
+        ]
+        if [[text.byte s, i] ne 95] [
+            i = i add 1
+            continue
+        ]
+        int r = run_of s, i, to
+        if [r eq n and i gt from] [ if [not text.is_space [text.byte s, [i sub 1]] and not [in_word s, [i add r], from, to]] [ = i ] ]
+        i = i add r
+    ]
+    = -1
+]
+# Which of the two that begin at *** ends last? True when it is the one star.
+fn one_is_outer [str s, int i, int to] bool [
+    while [i lt to] [
+        int skip = as_is s, i, to
+        if [skip gt 0] [ i = i add skip ]
+        else [
+            if [[text.byte s, i] eq 42] [ = [run_of s, i, to] eq 2 ]
+            i = i add 1
+        ]
+    ]
+    = false
+]
+fn inline [ptr text.Text t, str s, int i, int to, int bits, bool linked] int [
+    int from = i
+    while [i lt to] [
+        int c = text.byte s, i
+        int skip = as_is s, i, to
+        if [skip gt 0] [
+            if [c eq 92] [ text.put t, [text.byte s, [i add 1]] ]
+            else [
+                int ticks = run_of s, i, to
+                if [skip eq ticks] [ text.add_part t, s, i, [i add skip] ]
+                else [
+                    # `` `a` `` has a space at both ends so that ` can be there.
+                    int a = i add ticks
+                    int z = i add skip sub ticks
+                    if [z sub a gt 2 and [text.byte s, a] eq 32 and [text.byte s, [z sub 1]] eq 32] [
+                        a = a add 1
+                        z = z sub 1
+                    ]
+                    look t, [bits bor 16]
+                    text.add_part t, s, a, z
+                    look t, bits
+                ]
+            ]
+            i = i add skip
+            continue
+        ]
+        if [c eq 95 and joined] [
+            # Files have _ and __ for what is slanted and bold.
+            int r = run_of s, i, to
+            int end = -1
+            int bit = 3 sub r
+            if [r le 2 and i add r lt to and not [in_word s, [i sub 1], from, to]] [
+                if [not text.is_space [text.byte s, [i add r]]] [ end = closing_low s, [i add r], to, r ]
+            ]
+            if [end gt 0 and [bits band bit] eq 0] [
+                look t, [bits bor bit]
+                inline t, s, [i add r], end, [bits bor bit], linked
+                look t, bits
+                i = end add r
+                continue
+            ]
+            text.add_part t, s, i, [i add r]
+            i = i add r
+            continue
+        ]
+        if [c eq 42 or c eq 126 or c eq 61] [
+            int r = run_of s, i, to
+            # ===== is a line and no mark.
+            if [c ne 42 and r ne 2] [
+                text.add_part t, s, i, [i add r]
+                i = i add r
+                continue
+            ]
+            int n = 2
+            int bit = 1
+            if [c eq 126] [ bit = 4 ]
+            if [c eq 61] [ bit = 8 ]
+            if [c eq 42] [
+                if [r eq 3] [ if [one_is_outer s, [i add 3], to] [ n = 1 ] ]
+                if [r eq 1] [ n = 1 ]
+            ]
+            int end = -1
+            if [n eq 2] [ end = closing s, [i add 2], to, c, 2 ]
+            else [
+                bit = 2
+                if [i add 1 lt to and not text.is_space [text.byte s, [i add 1]]] [ end = closing s, [i add 1], to, c, 1 ]
+            ]
+            if [end gt 0 and [bits band bit] eq 0] [
+                look t, [bits bor bit]
+                inline t, s, [i add n], end, [bits bor bit], linked
+                look t, bits
+                i = end add n
+                continue
+            ]
+            text.add_part t, s, i, [i add n]
+            i = i add n
+            continue
+        ]
+        if [c eq 91 and not linked] [
+            int mid = i add 1
+            while [mid lt to and [text.byte s, mid] ne 93] [
+                int over = as_is s, mid, to
+                if [over eq 0] [ over = 1 ]
+                mid = mid add over
+            ]
+            if [mid gt i add 1 and mid add 1 lt to and [text.byte s, [mid add 1]] eq 40] [
+                # An address may have ( and ) in it when they belong together.
+                int end = mid add 2
+                int inside = 0
+                while [end lt to and [text.byte s, end] ne 32] [
+                    if [[text.byte s, end] eq 40] [ inside = inside add 1 ]
+                    if [[text.byte s, end] eq 41] [
+                        if [inside eq 0] [ break ]
+                        inside = inside sub 1
+                    ]
+                    end = end add 1
+                ]
+                if [end lt to and end gt mid add 2 and [text.byte s, end] eq 41] [
+                    # It stays as it is written, also when it is a place beside
+                    # the file. One that no page may open is no link.
+                    str url = text.part s, [mid add 2], end
+                    if [safe_url url] [
+                        text.put t, 2
+                        text.add t, url
+                        text.put t, 3
+                        inline t, s, [i add 1], mid, bits, true
+                        text.put t, 4
+                        i = end add 1
+                        continue
+                    ]
+                ]
+            ]
+        ]
+        if [c eq 104 and not linked and [i eq from or text.is_space [text.byte s, [i sub 1]]]] [
+            if [text.same_at s, i, 'http://' or text.same_at s, i, 'https://'] [
+                int end = i
+                while [end lt to and not text.is_space [text.byte s, end]] [ end = end add 1 ]
+                while [end gt i and text.has '.,;:!?', [text.part s, [end sub 1], end]] [ end = end sub 1 ]
+                str url = good_url [text.part s, i, end]
+                if [url] [
+                    text.put t, 2
+                    text.add t, url
+                    text.put t, 3
+                    text.add_part t, s, i, end
+                    text.put t, 4
+                    i = end
+                    continue
+                ]
+            ]
+        ]
+        text.put t, c
+        i = i add 1
+    ]
+    = 0
+]
+fn put_line [ptr text.Text t, int letter, str s, int from] int [
+    text.put t, letter
+    inline t, s, from, [str.len s], 0, false
+    = text.put t, 10
+]
+# The row of | --- | that stands under the first one.
+pub fn rule_row [str s] bool [
+    int i = 0
+    int n = str.len s
+    bool line = false
+    while [i lt n] [
+        int c = text.byte s, i
+        if [c ne 124 and c ne 58 and c ne 45 and not text.is_space c] [ = false ]
+        if [c eq 45] [ line = true ]
+        i = i add 1
+    ]
+    = line
+]
+# A row between | and |. Its cells go where rows go.
+int widest = 0
+fn table_row [ptr text.Text t, str s, bool first, bool measure] int [
+    int n = [str.len s] sub 1
+    int i = 1
+    int from = 1
+    int k = 0
+    while [i le n] [
+        bool split = i eq n
+        if [not split] [ split = [text.byte s, i] eq 124 and [text.byte s, [i sub 1]] ne 92 ]
+        if [split] [
+            if [not measure and k lt widest] [
+                int letter = 78
+                if [k eq 0] [
+                    letter = 82
+                    if [first] [ letter = 84 ]
+                ]
+                ptr text.Text plain = text.new []
+                int j = from
+                while [j lt i] [
+                    if [[text.byte s, j] eq 92 and [text.byte s, [j add 1]] eq 124] [ j = j add 1 ]
+                    text.put plain, [text.byte s, j]
+                    j = j add 1
+                ]
+                str words = text.trim [text.peek plain]
+                put_line t, letter, words, 0
+                text.free plain
+            ]
+            k = k add 1
+            from = i add 1
+        ]
+        i = i add 1
+    ]
+    while [not measure and k lt widest] [
+        if [k eq 0] [ text.put t, 82 ] else [ text.put t, 78 ]
+        text.put t, 10
+        k = k add 1
+    ]
+    if [measure and k gt widest] [ widest = k ]
+    = k
+]
+fn is_row [str s] bool [ = [str.len s] ge 2 and [text.byte s, 0] eq 124 and [text.byte s, [[str.len s] sub 1]] eq 124 ]
+fn line_end [str s, int i] int [
+    int c = text.byte s, i
+    while [c ne 0 and c ne 10] [
+        i = i add 1
+        c = text.byte s, i
+    ]
+    = i
+]
+fn line_after [str s, int end] str [
+    if [[text.byte s, end] eq 0] [ = '' ]
+    = text.line s, [end add 1], [line_end s, [end add 1]]
+]
+fn all_same [str s, int code] bool [
+    int n = str.len s
+    int i = 0
+    while [i lt n] [
+        if [[text.byte s, i] ne code] [ = false ]
+        i = i add 1
+    ]
+    = n ge 3
+]
+
+# Lines that follow each other become one paragraph, as in a file, and not one
+# each, as when they are pasted.
+pub bool joined = false
+ptr int steps_in = null
+int step_now = -1
+# The kind of the last item of every depth, to know which numbers go on.
+ptr int step_kinds = null
+fn indent_of [str s] int [
+    int i = 0
+    int wide = 0
+    while [[text.byte s, i] eq 32 or [text.byte s, i] eq 9] [
+        if [[text.byte s, i] eq 9] [ wide = wide add 4 ] else [ wide = wide add 1 ]
+        i = i add 1
+    ]
+    = wide
+]
+fn put_info [ptr text.Text t, str info] int [
+    text.put t, 6
+    text.add t, info
+    = text.put t, 3
+]
+# A line of a list, as far in as its spaces say.
+fn put_item [ptr text.Text t, int letter, str s, int from, int indent, str info] int [
+    if [not steps_in] [
+        steps_in = sys.alloc 8
+        step_kinds = sys.alloc 8
+    ]
+    int j = step_now add 1
+    while [j lt 8] [
+        step_kinds[j] = 0
+        j = j add 1
+    ]
+    while [step_now ge 0] [
+        if [steps_in[step_now] le indent] [ break ]
+        step_now = step_now sub 1
+    ]
+    if [step_now lt 0] [ step_now = 0 ]
+    else [ if [indent ge steps_in[step_now] add 2 and step_now lt doc.deepest] [ step_now = step_now add 1 ] ]
+    steps_in[step_now] = indent
+    bool goes_on = letter eq 111 and step_kinds[step_now] eq 111
+    step_kinds[step_now] = letter
+    j = step_now add 1
+    while [j lt 8] [
+        step_kinds[j] = 0
+        j = j add 1
+    ]
+    text.put t, letter
+    int k = 0
+    while [k lt step_now] [
+        text.put t, 5
+        k = k add 1
+    ]
+    if [info and not goes_on] [ put_info t, info ]
+    while [text.is_space [text.byte s, from]] [ from = from add 1 ]
+    inline t, s, from, [str.len s], 0, false
+    = text.put t, 10
+]
+# Goes on in the paragraph before, in a line of its own.
+fn put_more [ptr text.Text t, str s, int from] int [
+    t[0].n = t[0].n sub 1
+    text.put t, 11
+    inline t, s, from, [str.len s], 0, false
+    = text.put t, 10
+]
+
+# With `mapped` the readers note where every turn begins in the file and in what
+# they made of it, so that a paragraph can be found in the file.
+pub bool mapped = false
+pub int turns = 0
+int turn_room = 0
+pub ptr int turn_from = null
+pub ptr int turn_form = null
+fn longer [ptr int old, int n, int room] ptr int [
+    ptr int next = sys.alloc room
+    int i = 0
+    while [i lt n] [
+        next[i] = old[i]
+        i = i add 1
+    ]
+    if [old] [ sys.free old ]
+    = next
+]
+fn turn_at [int from, int made] int [
+    if [turns eq turn_room] [
+        turn_room = turn_room mul 2 add 256
+        turn_from = longer turn_from, turns, turn_room
+        turn_form = longer turn_form, turns, turn_room
+    ]
+    turn_from[turns] = from
+    turn_form[turns] = made
+    turns = turns add 1
+    = 0
+]
+# Where each paragraph begins in the file that was written last, and its end.
+pub ptr int places = null
+int place_room = 0
+pub fn note_place [int i, int at] int [
+    if [i ge place_room] [
+        int room = i mul 2 add 256
+        places = longer places, place_room, room
+        place_room = room
+    ]
+    places[i] = at
+    = 0
+]
+
+# The words of a plain text. The caller frees it.
+pub fn from_text [str given] str [
+    str s = text.tidy given
+    ptr text.Text t = text.new []
+    int n = str.len s
+    int i = 0
+    int open = -1
+    while [i lt n] [
+        if [mapped] [ turn_at i, t[0].n ]
+        int end = line_end s, i
+        if [[str.len [text.trim [text.line s, i, end]]] eq 0] [ open = -1 ]
+        else [
+            # A paragraph without an end would make every letter slow.
+            if [joined and open ge 0 and t[0].n sub open lt 4000] [
+                t[0].n = t[0].n sub 1
+                text.put t, 11
+            ] else [
+                open = t[0].n
+                text.put t, 112
+            ]
+            text.add_part t, s, i, end
+            text.put t, 10
+        ]
+        i = end add 1
+    ]
+    sys.free s
+    str out = text.take t
+    text.free t
+    = out
+]
+
+# The note that a Markdown text means. The caller frees it.
+pub fn from_markdown [str given] str [
+    str s = text.tidy given
+    ptr text.Text t = text.new []
+    # The letter of the paragraph that the next line may still belong to.
+    int last = 0
+    step_now = -1
+    int n = str.len s
+    int i = 0
+    bool code = false
+    bool code_line = false
+    int fence = 3
+    # How far in the first ` stands, and all of the code with it.
+    int far_in = 0
+    # Where the paragraph before begins, when it has one line.
+    int under = -1
+    while [i lt n] [
+        if [mapped] [ turn_at i, t[0].n ]
+        int end = line_end s, i
+        int z = end
+        str raw = text.line s, i, z
+        int start = i
+        i = end add 1
+        int gap = 0
+        while [[text.byte raw, gap] eq 32] [ gap = gap add 1 ]
+        int ticks = 0
+        while [[text.byte raw, [gap add ticks]] eq 96] [ ticks = ticks add 1 ]
+        # With a ` further on it is code in a line, or part of the code.
+        bool edge = ticks ge 3 and [text.find raw, '`', [gap add ticks]] lt 0
+        if [code and edge] [ edge = ticks ge fence and [str.len [text.trim raw]] eq ticks ]
+        if [edge] [
+            if [code] [ text.put t, 10 ]
+            else [
+                text.put t, 99
+                far_in = gap
+                str info = text.trim [text.part raw, [gap add ticks], [str.len raw]]
+                if [[str.len info] gt 0] [ put_info t, info ]
+            ]
+            code = not code
+            fence = ticks
+            code_line = false
+            last = 0
+            step_now = -1
+            continue
+        ]
+        # What stands between two --- at the top of a file, for other programs.
+        if [start eq 0 and str.eq raw, '---' and [text.find [line_after s, end], ':', 0] gt 0] [
+            int close = text.find s, '\n---\n', end
+            if [close gt 0] [
+                text.put t, 99
+                put_info t, raw
+                while [i lt close] [
+                    int c = text.byte s, i
+                    if [c eq 10] [ c = 11 ]
+                    text.put t, c
+                    i = i add 1
+                ]
+                text.put t, 10
+                i = close add 5
+                continue
+            ]
+        ]
+        # Lines far in, after an empty one, are code.
+        if [joined and not code and last eq 0 and step_now lt 0 and [indent_of raw] ge 4 and [str.len [text.trim raw]] gt 0] [
+            text.put t, 99
+            put_info t, '    '
+            int empty = -1
+            int k = start
+            while [k lt n] [
+                int e = line_end s, k
+                str one = text.line s, k, e
+                bool nothing = [str.len [text.trim one]] eq 0
+                if [not nothing and [indent_of one] lt 4] [ break ]
+                k = e add 1
+                if [nothing] [
+                    if [empty lt 0] [ empty = 0 ]
+                    empty = empty add 1
+                    continue
+                ]
+                while [empty ge 0] [
+                    text.put t, 11
+                    empty = empty sub 1
+                ]
+                empty = 0
+                int skip = 4
+                if [[text.byte one, 0] eq 9] [ skip = 1 ]
+                text.add_part t, one, skip, [str.len one]
+                i = k
+            ]
+            text.put t, 10
+            continue
+        ]
+        if [code] [
+            if [code_line] [ text.put t, 11 ]
+            if [gap gt far_in] [ gap = far_in ]
+            text.add_part t, raw, gap, [str.len raw]
+            code_line = true
+            continue
+        ]
+        str line = text.trim raw
+        if [is_row line] [
+            last = 0
+            step_now = -1
+            # All of its rows, to know how many columns there are.
+            int j = start
+            int nth = 0
+            int rule = -1
+            widest = 1
+            while [j lt n] [
+                int e = line_end s, j
+                str row = text.trim [text.line s, j, e]
+                if [not is_row row] [ break ]
+                if [nth le 1] [ if [rule_row row] [ rule = nth ] ]
+                table_row t, row, false, true
+                j = e add 1
+                nth = nth add 1
+            ]
+            nth = 0
+            if [widest gt 8] [ widest = 8 ]
+            int k = start
+            bool first = true
+            while [k lt n and k lt j] [
+                int e = line_end s, k
+                str row = text.trim [text.line s, k, e]
+                if [nth ne rule] [
+                    table_row t, row, first, false
+                    first = false
+                ]
+                nth = nth add 1
+                k = e add 1
+            ]
+            i = j
+            continue
+        ]
+        int m = str.len line
+        if [m eq 0] [
+            last = 0
+            continue
+        ]
+        int before = last
+        last = 0
+        int indent = indent_of raw
+        int c = text.byte line, 0
+        int second = text.byte line, 1
+        int hash = 0
+        while [hash lt m and [text.byte line, hash] eq 35] [ hash = hash add 1 ]
+        if [hash gt 0 and hash le 6 and [text.byte line, hash] eq 32 and m gt hash add 1] [
+            int at = hash add 1
+            if [hash gt 3] [
+                text.put t, 51
+                put_info t, [text.part line, 0, hash]
+                inline t, line, at, m, 0, false
+                text.put t, 10
+            ] else [ put_line t, [48 add hash], line, at ]
+            step_now = -1
+            continue
+        ]
+        str sign = null
+        if [c eq 42] [ sign = '*' ]
+        if [c eq 43] [ sign = '+' ]
+        # Nothing but the sign of an item or a heading is an empty one.
+        if [hash gt 0 and hash le 6 and hash eq m] [
+            if [hash gt 3] [
+                text.put t, 51
+                put_info t, line
+            ] else [ text.put t, [48 add hash] ]
+            text.put t, 10
+            step_now = -1
+            continue
+        ]
+        if [m eq 1 and [c eq 45 or c eq 42 or c eq 43]] [
+            put_item t, 117, line, 1, indent, sign
+            last = 117
+            continue
+        ]
+        if [m eq 5 and [c eq 45 or c eq 42] and second eq 32 and [text.byte line, 2] eq 91 and [text.byte line, 4] eq 93] [
+            int x = text.byte line, 3
+            if [x eq 32 or x eq 120 or x eq 88] [
+                if [x eq 32] [ put_item t, 116, line, 5, indent, null ] else [ put_item t, 120, line, 5, indent, null ]
+                last = 117
+                continue
+            ]
+        ]
+        if [[c eq 45 or c eq 42 or c eq 43] and second eq 32] [
+            if [[text.byte line, 2] eq 91 and [text.byte line, 4] eq 93 and [text.byte line, 5] eq 32] [
+                int x = text.byte line, 3
+                if [x eq 32] [
+                    put_item t, 116, line, 6, indent, null
+                    last = 117
+                    continue
+                ]
+                if [x eq 120 or x eq 88] [
+                    put_item t, 120, line, 6, indent, null
+                    last = 117
+                    continue
+                ]
+            ]
+            put_item t, 117, line, 2, indent, sign
+            last = 117
+            continue
+        ]
+        # A line of = or - under one line of words makes it a heading.
+        if [joined and before eq 112 and under ge 0 and m ge 2 and [[all_same line, 61] or [all_same line, 45]]] [
+            int level = 49
+            if [c eq 45] [ level = 50 ]
+            text.change t, under, level
+            step_now = -1
+            continue
+        ]
+        int digits = 0
+        while [is_digit [text.byte line, digits]] [ digits = digits add 1 ]
+        int after = text.byte line, digits
+        if [digits gt 0 and [after eq 46 or after eq 41] and [[text.byte line, [digits add 1]] eq 32 or m eq digits add 1]] [
+            int at = digits add 2
+            if [at gt m] [ at = m ]
+            str number = null
+            if [digits gt 1 or [text.byte line, 0] ne 49] [ number = text.part line, 0, digits ]
+            if [digits gt 6] [ number = null ]
+            put_item t, 111, line, at, indent, number
+            last = 117
+            continue
+        ]
+        if [c eq 62] [
+            int at = 1
+            if [second eq 32] [ at = 2 ]
+            if [before eq 113] [ put_more t, line, at ] else [ put_line t, 113, line, at ]
+            last = 113
+            step_now = -1
+            continue
+        ]
+        if [all_same line, 45 or all_same line, 42] [
+            text.add t, '-\n'
+            step_now = -1
+            continue
+        ]
+        if [joined and [before eq 112 or [before eq 117 and indent ge 2]]] [
+            put_more t, line, 0
+            last = before
+            under = -1
+            continue
+        ]
+        under = t[0].n
+        put_line t, 112, line, 0
+        last = 112
+        step_now = -1
+    ]
+    if [code] [ text.put t, 10 ]
+    sys.free s
+    str out = text.take t
+    text.free t
+    = out
+]
+# Rows copied from a spreadsheet, with a tab between the cells, or null.
+pub fn from_sheet [str s] str [
+    int n = str.len s
+    int i = 0
+    int rows = 0
+    int wide = 0
+    while [i lt n] [
+        int end = line_end s, i
+        str row = text.line s, i, end
+        i = end add 1
+        if [[str.len [text.trim row]] eq 0] [ continue ]
+        int tabs = 0
+        int k = 0
+        while [k lt str.len row] [
+            if [[text.byte row, k] eq 9] [ tabs = tabs add 1 ]
+            k = k add 1
+        ]
+        if [tabs eq 0] [ = null ]
+        if [tabs add 1 gt wide] [ wide = tabs add 1 ]
+        rows = rows add 1
+    ]
+    if [rows lt 2] [ = null ]
+    if [wide gt 8] [ wide = 8 ]
+    ptr text.Text t = text.new []
+    i = 0
+    int r = 0
+    while [i lt n] [
+        int end = line_end s, i
+        str row = text.line s, i, end
+        i = end add 1
+        if [[str.len [text.trim row]] eq 0] [ continue ]
+        int k = 0
+        int from = 0
+        int m = str.len row
+        while [k lt wide] [
+            int to = from
+            while [to lt m and [text.byte row, to] ne 9] [ to = to add 1 ]
+            int letter = 78
+            if [k eq 0] [
+                letter = 82
+                if [r eq 0] [ letter = 84 ]
+            ]
+            text.put t, letter
+            if [from lt m] [ text.add t, [text.trim [text.part row, from, to]] ]
+            text.put t, 10
+            from = to add 1
+            k = k add 1
+        ]
+        r = r add 1
+    ]
+    str out = text.take t
+    text.free t
+    = out
+]
+
+# ---- Out ------------------------------------------------------------------
+
+# The looks that marks stand around. Code is none: nothing in it is a mark.
+int around = 3840
+# The marks that are open, the last one on top.
+ptr int open_marks = null
+int open_count = 0
+fn put_mark [ptr text.Text t, int style] int [
+    if [style eq doc.bold] [ = text.add t, '**' ]
+    if [style eq doc.italic] [ = text.add t, '*' ]
+    if [style eq doc.strike] [ = text.add t, '~~' ]
+    = text.add t, '=='
+]
+# How far from k a style goes on in a line.
+fn lasts [ptr int d, int n, int k, int style] int [
+    int link = d[k] shr doc.link_shift
+    while [k lt n] [
+        if [[d[k] band style] eq 0 or [d[k] band 255] eq 10 or [d[k] shr doc.link_shift] ne link] [ = k ]
+        k = k add 1
+    ]
+    = k
+]
+# Closes and opens marks, so that byte k of d has the looks it needs. A mark
+# that ends while a later one is open closes that one too, and opens it again.
+fn put_looks [ptr text.Text t, ptr int d, int n, int k, int now] int [
+    int keep = 0
+    while [keep lt open_count] [
+        if [[now band open_marks[keep]] eq 0] [ break ]
+        keep = keep add 1
+    ]
+    while [open_count gt keep] [
+        open_count = open_count sub 1
+        put_mark t, open_marks[open_count]
+    ]
+    int have = 0
+    int i = 0
+    while [i lt open_count] [
+        have = have bor open_marks[i]
+        i = i add 1
+    ]
+    # The one that ends last begins first.
+    while [[now band around band have] ne [now band around]] [
+        int best = 0
+        int far = -1
+        int style = doc.bold
+        while [style le doc.mark] [
+            if [[now band style] ne 0 and [have band style] eq 0] [
+                int end = lasts d, n, k, style
+                if [end gt far] [
+                    far = end
+                    best = style
+                ]
+            ]
+            style = style mul 2
+        ]
+        open_marks[open_count] = best
+        open_count = open_count add 1
+        have = have bor best
+        put_mark t, best
+    ]
+    = 0
+]
+# What stands before every line of a paragraph but the first.
+int pad = 0
+bool pad_quote = false
+fn put_pad [ptr text.Text t] int [
+    if [pad_quote] [ = text.add t, '> ' ]
+    int k = 0
+    while [k lt pad] [
+        text.put t, 32
+        k = k add 1
+    ]
+    = 0
+]
+# Does a line that begins here begin with something that would mean a list, a
+# heading or the like? How many bytes further the sign is that needs a \, or -1.
+fn sign_at [ptr int d, int n, int k] int [
+    int c = d[k] band 255
+    if [c eq 35 or c eq 62 or c eq 45 or c eq 42 or c eq 43 or c eq 124 or c eq 96] [ = 0 ]
+    int i = k
+    while [i lt n and is_digit [d[i] band 255]] [ i = i add 1 ]
+    if [i eq k or i ge n] [ = -1 ]
+    c = d[i] band 255
+    if [c eq 46 or c eq 41] [ = i sub k ]
+    = -1
+]
+# Code in a line, between more ` than there are in it.
+fn put_code [ptr text.Text t, ptr int d, int from, int to] int [
+    int most = 0
+    int r = 0
+    int k = from
+    while [k lt to] [
+        if [[d[k] band 255] eq 96] [ r = r add 1 ] else [ r = 0 ]
+        if [r gt most] [ most = r ]
+        k = k add 1
+    ]
+    bool gap = [d[from] band 255] eq 96 or [d[to sub 1] band 255] eq 96
+    k = 0
+    while [k le most] [
+        text.put t, 96
+        k = k add 1
+    ]
+    if [gap] [ text.put t, 32 ]
+    k = from
+    while [k lt to] [
+        text.put t, [d[k] band 255]
+        k = k add 1
+    ]
+    if [gap] [ text.put t, 32 ]
+    while [most ge 0] [
+        text.put t, 96
+        most = most sub 1
+    ]
+    = 0
+]
+# The words with their marks. `careful` 0 writes them as they are, 1 puts a \
+# before what would begin a list or a heading, 2 also before all that would be
+# a mark, and 3 leaves out what is slanted, which stars cannot always say.
+fn put_words [ptr text.Text t, ptr int d, int n, bool cell, int careful] int [
+    int k = 0
+    int was = 0
+    int sign = -1
+    if [not open_marks] [ open_marks = sys.alloc 8 ]
+    while [careful eq 3 and k lt n] [
+        d[k] = [d[k] bor doc.italic] bxor doc.italic
+        k = k add 1
+    ]
+    k = 0
+    open_count = 0
+    while [k le n] [
+        int v = 0
+        if [k lt n] [ v = d[k] ]
+        int c = v band 255
+        int link = v shr doc.link_shift
+        int old = was shr doc.link_shift
+        if [link ne old and old ne 0] [
+            put_looks t, d, n, k, 0
+            text.add t, ']('
+            put_address t, [doc.url old]
+            text.put t, 41
+            was = 0
+        ]
+        if [link ne old and link ne 0] [
+            put_looks t, d, n, k, 0
+            int end = k
+            bool looks = false
+            ptr text.Text words = text.new []
+            while [end lt n] [
+                if [[d[end] shr doc.link_shift] ne link] [ break ]
+                if [[d[end] band doc.styles] ne 0] [ looks = true ]
+                text.put words, [d[end] band 255]
+                end = end add 1
+            ]
+            str name = text.peek words
+            bool bare = [str.eq name, [doc.url link] or str.eq [text.join name, '/'], [doc.url link]] and careful lt 2 and not looks
+            if [bare] [ text.add t, name ]
+            text.free words
+            if [bare] [
+                was = 0
+                k = end
+                continue
+            ]
+            text.put t, 91
+        ]
+        if [c eq 10] [
+            # Marks do not reach over the end of a line.
+            put_looks t, d, n, k, 0
+            text.put t, 10
+            put_pad t
+            was = v
+            sign = -1
+            k = k add 1
+            if [careful gt 0 and k lt n] [
+                sign = sign_at d, n, k
+                if [sign ge 0] [ sign = sign add k ]
+            ]
+            continue
+        ]
+        if [k lt n and [v band doc.code] ne 0] [
+            put_looks t, d, n, k, v
+            int end = k add 1
+            while [end lt n] [
+                if [[d[end] shr 8] ne [v shr 8] or [d[end] band 255] eq 10] [ break ]
+                end = end add 1
+            ]
+            put_code t, d, k, end
+            was = v
+            k = end
+            continue
+        ]
+        put_looks t, d, n, k, v
+        if [k eq 0 and n gt 0 and careful gt 0 and not cell] [ sign = sign_at d, n, 0 ]
+        was = v
+        if [k lt n] [
+            bool guard = k eq sign
+            if [careful ge 2] [
+                if [c eq 42 or c eq 126 or c eq 61 or c eq 91 or c eq 93 or c eq 92 or c eq 96] [ guard = true ]
+                if [c eq 95] [
+                    guard = k eq 0 or k add 1 eq n
+                    if [not guard] [ guard = not [is_word [d[k sub 1] band 255]] or not [is_word [d[k add 1] band 255]] ]
+                    if [not guard] [ guard = [d[k sub 1] band 255] eq 95 or [d[k add 1] band 255] eq 95 ]
+                ]
+                if [c eq 58 and k ge 4 and k add 1 lt n] [ guard = guard or [[d[k sub 1] band 255] eq 112 or [d[k sub 1] band 255] eq 115] and [d[k add 1] band 255] eq 47 ]
+            ]
+            if [guard] [ text.put t, 92 ]
+            text.put t, c
+        ]
+        k = k add 1
+    ]
+    = 0
+]
+# An address with a ( or ) that has no other half would end too early or late.
+fn put_address [ptr text.Text t, str url] int [
+    int open = 0
+    bool odd = false
+    int n = str.len url
+    int i = 0
+    while [i lt n] [
+        if [[text.byte url, i] eq 40] [ open = open add 1 ]
+        if [[text.byte url, i] eq 41] [ open = open sub 1 ]
+        if [open lt 0] [ odd = true ]
+        i = i add 1
+    ]
+    if [open eq 0 and not odd] [ = text.add t, url ]
+    i = 0
+    while [i lt n] [
+        int c = text.byte url, i
+        if [c eq 40] [ text.add t, '%28' ]
+        else [ if [c eq 41] [ text.add t, '%29' ] else [ text.put t, c ] ]
+        i = i add 1
+    ]
+    = 0
+]
+# The bytes of paragraph i as a file can say them: nothing empty at the ends of
+# its lines, no looks on the spaces around words, and one line where there can
+# only be one. `clean_n` says how many there are. The caller frees them.
+int clean_n = 0
+fn clean [int i] ptr int [
+    int n = doc.list[i].n
+    int kind = doc.list[i].kind
+    ptr int d = sys.alloc [n add 1]
+    bool one = kind eq doc.cell or doc.is_head kind
+    int m = 0
+    int k = 0
+    while [k lt n] [
+        int v = doc.list[i].data[k]
+        int c = v band 255
+        if [not text.is_space c] [
+            d[m] = v
+            m = m add 1
+            k = k add 1
+            continue
+        ]
+        # All spaces up to the next word.
+        int end = k
+        int lines = 0
+        int both = doc.styles
+        while [end lt n and text.is_space [doc.list[i].data[end] band 255]] [
+            if [[doc.list[i].data[end] band 255] eq 10] [ lines = lines add 1 ]
+            both = both band doc.list[i].data[end]
+            end = end add 1
+        ]
+        if [m eq 0 or end eq n] [
+            k = end
+            continue
+        ]
+        if [lines gt 0 and not one] [
+            if [lines gt 1 and doc.is_list kind] [ lines = 1 ]
+            while [lines gt 0] [
+                d[m] = 10
+                m = m add 1
+                lines = lines sub 1
+            ]
+            k = end
+            continue
+        ]
+        int before = d[m sub 1]
+        int after = doc.list[i].data[end]
+        both = both band before band after
+        int link = before shr doc.link_shift
+        # A mark cannot reach over the end of a link either.
+        if [link ne [after shr doc.link_shift]] [
+            link = 0
+            both = 0
+        ]
+        while [k lt end] [
+            c = doc.list[i].data[k] band 255
+            if [c eq 10] [ c = 32 ]
+            d[m] = c bor both bor [link shl doc.link_shift]
+            m = m add 1
+            k = k add 1
+        ]
+    ]
+    clean_n = m
+    = d
+]
+# What reading the paragraph again should give.
+fn wanted [int i, ptr int d, int n] str [
+    ptr int own = doc.list[i].data
+    int own_n = doc.list[i].n
+    int deep = doc.list[i].deep
+    doc.list[i].data = d
+    doc.list[i].n = n
+    doc.list[i].deep = 0
+    ptr text.Text t = text.new []
+    doc.write_part t, i, 0, n
+    doc.list[i].data = own
+    doc.list[i].n = own_n
+    doc.list[i].deep = deep
+    str s = text.take t
+    if [doc.list[i].kind eq doc.p] [
+        # An empty line makes another paragraph.
+        int len = str.len s
+        int k = 0
+        while [k lt len] [
+            int c = text.byte s, k
+            if [c eq 11 and [text.byte s, [k add 1]] eq 11] [
+                while [[text.byte s, [k add 1]] eq 11] [ k = k add 1 ]
+                text.put t, 10
+                c = 112
+            ]
+            text.put t, c
+            k = k add 1
+        ]
+        sys.free s
+        s = text.take t
+    ]
+    text.free t
+    = s
+]
+# The same string with no look or link in it that is not needed, as doc.write
+# makes them. It takes the one it is given.
+fn plainest [str s] str [
+    ptr text.Text t = text.new []
+    int n = str.len s
+    int have = 64
+    int look = 64
+    # Where the address begins, or 0.
+    int link = 0
+    int had = 0
+    int i = 0
+    while [i lt n] [
+        int c = text.byte s, i
+        if [c eq 1] [
+            look = text.byte s, [i add 1]
+            i = i add 2
+            continue
+        ]
+        if [c eq 2] [
+            link = i
+            while [[text.byte s, i] ne 3] [ i = i add 1 ]
+            i = i add 1
+            continue
+        ]
+        if [c eq 6] [
+            while [[text.byte s, i] ne 3] [ i = i add 1 ]
+            i = i add 1
+            continue
+        ]
+        if [c eq 4] [
+            link = 0
+            i = i add 1
+            continue
+        ]
+        if [c eq 10] [
+            look = 64
+            link = 0
+        ]
+        if [link ne had] [
+            if [had ne 0] [ text.put t, 4 ]
+            if [link ne 0] [
+                int k = link add 1
+                while [[text.byte s, k] ne 3] [ k = k add 1 ]
+                text.put t, 2
+                put_address t, [text.part s, [link add 1], k]
+                text.put t, 3
+            ]
+            had = link
+        ]
+        if [look ne have] [
+            text.put t, 1
+            text.put t, look
+            have = look
+        ]
+        text.put t, c
+        i = i add 1
+    ]
+    sys.free s
+    str out = text.take t
+    text.free t
+    = out
+]
+fn put_front [ptr text.Text t, int i] int [
+    int kind = doc.list[i].kind
+    if [doc.is_head kind] [
+        if [kind eq doc.h3 and doc.list[i].info ne 0] [ text.add t, [doc.url doc.list[i].info] ]
+        else [ text.add t, [text.part '###', 0, kind] ]
+        = text.put t, 32
+    ]
+    if [kind eq doc.ul] [
+        if [doc.list[i].info ne 0] [ text.add t, [doc.url doc.list[i].info] ] else [ text.put t, 45 ]
+        = text.put t, 32
+    ]
+    if [kind eq doc.ol] [
+        text.add_int t, [doc.number_of i]
+        = text.add t, '. '
+    ]
+    if [kind eq doc.todo] [
+        if [doc.list[i].done] [ = text.add t, '- [x] ' ]
+        = text.add t, '- [ ] '
+    ]
+    if [kind eq doc.quote] [ = text.add t, '> ' ]
+    = 0
+]
+fn has_signs [ptr int d, int n] bool [
+    int k = 0
+    while [k lt n] [
+        int v = d[k]
+        int c = v band 255
+        if [v gt 255 or c eq 10 or c eq 42 or c eq 126 or c eq 61 or c eq 91 or c eq 92 or c eq 95 or c eq 96 or c eq 58 or c eq 124] [ = true ]
+        k = k add 1
+    ]
+    = false
+]
+# A paragraph, written as plainly as it can be and still read as it is.
+fn put_para [ptr text.Text t, int i, bool cell] int [
+    ptr int d = clean i
+    int n = clean_n
+    if [not has_signs d, n] [ if [cell or doc.list[i].kind ne doc.p or [sign_at d, n, 0] lt 0 or n eq 0] [
+        put_front t, i
+        put_words t, d, n, cell, 0
+        sys.free d
+        = 0
+    ] ]
+    str want = plainest [wanted i, d, n]
+    ptr text.Text one = text.new []
+    int careful = 0
+    while [careful lt 4] [
+        text.clear one
+        put_front one, i
+        put_words one, d, n, cell, careful
+        str back = null
+        bool was = joined
+        joined = true
+        if [cell] [
+            ptr text.Text again = text.new []
+            put_line again, [text.byte want, 0], [text.peek one], 0
+            back = text.take again
+            text.free again
+        ] else [ back = from_markdown [text.peek one] ]
+        joined = was
+        back = plainest back
+        bool same = str.eq back, want
+        if [same] [ break ]
+        careful = careful add 1
+    ]
+    str s = text.peek one
+    int len = str.len s
+    int k = 0
+    while [k lt len] [
+        int c = text.byte s, k
+        if [cell and c eq 124] [ text.put t, 92 ]
+        text.put t, c
+        k = k add 1
+    ]
+    text.free one
+    sys.free want
+    sys.free d
+    = 0
+]
+fn put_far_in [ptr text.Text t, str code] int [
+    int n = str.len code
+    int i = 0
+    while [i le n] [
+        int end = line_end code, i
+        if [end gt i] [
+            text.add t, '    '
+            text.add_part t, code, i, end
+        ]
+        text.put t, 10
+        i = end add 1
+    ]
+    = 0
+]
+# A fence that is longer than any in the code.
+fn put_fence [ptr text.Text t, str code] int [
+    int most = 2
+    int i = 0
+    int n = str.len code
+    while [i lt n] [
+        int r = 0
+        while [i add r lt n and [text.byte code, [i add r]] eq 96] [ r = r add 1 ]
+        if [r gt most] [ most = r ]
+        i = i add r add 1
+    ]
+    while [most ge 0] [
+        text.put t, 96
+        most = most sub 1
+    ]
+    = 0
+]
+ptr int pads = null
+# The note on the page as Markdown. The caller frees it.
+pub fn to_markdown [] str [
+    ptr text.Text t = text.new []
+    int i = 0
+    if [not pads] [ pads = sys.alloc 8 ]
+    pads[0] = 0
+    bool after_list = false
+    while [i lt doc.count] [
+        note_place i, t[0].n
+        int kind = doc.list[i].kind
+        if [doc.is_list kind] [ after_list = true ]
+        else [ if [kind ne doc.pre] [ after_list = false ] ]
+        pad = 0
+        pad_quote = kind eq doc.quote
+        if [kind eq doc.cell] [
+            if [doc.list[i].first eq 2 and i gt 0] [ text.add t, '\n' ]
+            if [doc.list[i].first ne 0] [ text.put t, 124 ]
+            text.put t, 32
+            put_para t, i, true
+            text.add t, ' |'
+            bool last = i add 1 eq doc.count
+            if [not last] [ last = doc.list[i add 1].kind ne doc.cell or doc.list[i add 1].first ne 0 ]
+            if [last] [
+                text.put t, 10
+                int s = doc.table_start i
+                int c = doc.columns i
+                if [i sub s add 1 eq c] [
+                    text.put t, 124
+                    while [c gt 0] [
+                        text.add t, ' --- |'
+                        c = c sub 1
+                    ]
+                    text.put t, 10
+                ]
+            ]
+            i = i add 1
+            continue
+        ]
+        bool same = false
+        if [i gt 0] [ same = doc.is_list kind and doc.is_list doc.list[i sub 1].kind and [doc.list[i sub 1].kind eq kind or doc.list[i].deep add doc.list[i sub 1].deep gt 0] ]
+        if [i gt 0 and not same] [ text.put t, 10 ]
+        if [doc.is_list kind] [
+            pad = pads[doc.list[i].deep]
+            put_pad t
+            if [kind eq doc.ol] [ pad = pad add 2 add [str.len [text.number [doc.number_of i]]] ] else [ pad = pad add 2 ]
+            pads[doc.list[i].deep add 1] = pad
+        ]
+        if [kind eq doc.hr] [ text.add t, '---' ]
+        else [
+            if [kind eq doc.pre] [
+                str code = doc.all_of i
+                if [i eq 0 and doc.list[i].info ne 0] [
+                    if [str.eq [doc.url doc.list[i].info], '---'] [
+                        text.add t, '---\n'
+                        text.add t, code
+                        text.add t, '\n---\n'
+                        i = i add 1
+                        continue
+                    ]
+                ]
+                if [doc.list[i].info ne 0 and i gt 0] [
+                    # Far in, where that cannot be a part of a list.
+                    bool may = str.eq [doc.url doc.list[i].info], '    ' and not after_list and [str.len [text.trim [text.line code, 0, [line_end code, 0]]]] gt 0
+                    if [may] [ may = doc.list[i sub 1].kind ne doc.pre ]
+                    if [may] [
+                        put_far_in t, code
+                        i = i add 1
+                        continue
+                    ]
+                ]
+                put_fence t, code
+                if [str.starts [doc.url doc.list[i].info], ' '] [ doc.list[i].info = 0 ]
+                if [doc.list[i].info ne 0] [ text.add t, [doc.url doc.list[i].info] ]
+                text.put t, 10
+                text.add t, code
+                text.put t, 10
+                put_fence t, code
+            ] else [ put_para t, i, false ]
+        ]
+        text.put t, 10
+        i = i add 1
+    ]
+    note_place i, t[0].n
+    str s = text.take t
+    text.free t
+    = s
+]

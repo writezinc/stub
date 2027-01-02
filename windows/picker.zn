@@ -1,0 +1,61 @@
+# The Windows side of src/picker.zn. There is no file window of the desktop to
+# ask over D-Bus here, so `ask` says no and Stub lists the files itself.
+use './text.zn' as text
+
+pub str file = null
+pub int what = 0
+pub int note = 0
+
+pub fn busy [] bool [ = false ]
+pub fn ask [str parent, str title, str dir, bool folder, str kinds, str kinds_name, int now] bool [ = false ]
+pub fn step [int now] int [ = 3 ]
+pub fn stop [] int [ = 0 ]
+
+# '*.png' also finds PHOTO.PNG.
+pub fn any_case [str glob] str [
+    ptr text.Text t = text.new []
+    int i = 0
+    while [i lt str.len glob] [
+        int c = text.byte glob, i
+        if [c ge 97 and c le 122] [
+            text.put t, 91
+            text.put t, c
+            text.put t, [c sub 32]
+            text.put t, 93
+        ] else [ text.put t, c ]
+        i = i add 1
+    ]
+    str s = text.temp [text.take t]
+    text.free t
+    = s
+]
+fn hex [int c] int [
+    if [c ge 48 and c le 57] [ = c sub 48 ]
+    if [c ge 65 and c le 70] [ = c sub 55 ]
+    if [c ge 97 and c le 102] [ = c sub 87 ]
+    = -1
+]
+# The path in an address like file:///a%20b, or null.
+pub fn path_of [str address] str [
+    if [not [str.starts address, 'file://']] [ = null ]
+    int i = 7
+    int n = str.len address
+    while [i lt n and [text.byte address, i] ne 47] [ i = i add 1 ]
+    ptr text.Text t = text.new []
+    while [i lt n] [
+        int c = text.byte address, i
+        if [c eq 37 and i add 2 lt n] [
+            int a = hex [text.byte address, [i add 1]]
+            int b = hex [text.byte address, [i add 2]]
+            if [a ge 0 and b ge 0] [
+                c = a mul 16 add b
+                i = i add 2
+            ]
+        ]
+        if [c gt 0] [ text.put t, c ]
+        i = i add 1
+    ]
+    str s = text.temp [text.take t]
+    text.free t
+    = s
+]

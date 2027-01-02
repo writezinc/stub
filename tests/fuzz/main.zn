@@ -1,0 +1,406 @@
+# Writes at random, as somebody in a great hurry would, and checks after every
+# stroke that the note still holds together. STUB_SEED says where to begin and
+# STUB_RUNS how many notes to write. A failure prints the seed and the strokes.
+use '../../src/text.zn' as text
+use '../../src/kit.zn' as kit
+use '../../src/doc.zn' as doc
+use '../../src/mark.zn' as mark
+use '../../src/keep.zn' as keep
+use '../../src/notes.zn' as notes
+use '../../src/page.zn' as page
+use '../../src/edit.zn' as edit
+use 'rve' only [stage_open, stage_light, stage_set_clipboard]
+
+int state = 1
+fn dice [int n] int [
+    state = state mul 1103515245 add 12345
+    = [[state shr 8] band 8388607] mod n
+]
+ptr text.Text log = null
+int seed = 0
+int bad = 0
+fn note [str a] int [
+    text.add log, a
+    = text.put log, 32
+]
+fn shows [str wire] str [
+    ptr text.Text t = text.new []
+    int n = str.len wire
+    int i = 0
+    while [i lt n] [
+        int c = text.byte wire, i
+        if [c eq 10] [ text.add t, ' | ' ]
+        else [
+            if [c lt 32] [
+                text.put t, 60
+                text.add_int t, c
+                text.put t, 62
+            ] else [ text.put t, c ]
+        ]
+        i = i add 1
+    ]
+    = text.take t
+]
+fn wrong [str what, str a, str b] int [
+    bad = bad add 1
+    io.print 'FAILED seed [seed]: [what]'
+    str s = text.peek log
+    int n = str.len s
+    if [n gt 700] [ s = text.part s, [n sub 700], n ]
+    io.print '  strokes: [s]'
+    if [a] [ io.print [str.concat '  a: ', [shows a]] ]
+    if [b] [ io.print [str.concat '  b: ', [shows b]] ]
+    = 0
+]
+
+fn piece [int k] str [
+    = match k [
+        is 0 [ '# ' ]
+        is 1 [ '## ' ]
+        is 2 [ '- ' ]
+        is 3 [ '1. ' ]
+        is 4 [ '[] ' ]
+        is 5 [ '> ' ]
+        is 6 [ '---' ]
+        is 7 [ '```' ]
+        is 8 [ '**b**' ]
+        is 9 [ '*i*' ]
+        is 10 [ '==m==' ]
+        is 11 [ '~~s~~' ]
+        is 12 [ '[w](example.com)' ]
+        is 13 [ 'https://a.mn/x_y ' ]
+        is 14 [ 'Сайн уу ' ]
+        is 15 [ '日本 ' ]
+        is 16 [ '👩‍🚀' ]
+        is 17 [ '|' ]
+        is 18 [ '\\' ]
+        is 19 [ '_a_b' ]
+        is 20 [ '`' ]
+        is 26 [ '`c*d*`' ]
+        is 21 [ '<b>' ]
+        is 22 [ '  ' ]
+        is 23 [ '1) ' ]
+        is 27 [ '7. ' ]
+        is 24 [ '+ ' ]
+        is 25 [ '&amp;' ]
+        else [ 'word ' ]
+    ]
+]
+fn sheet [int k] str [
+    = match k [
+        is 0 [ 'a\tb\nc\td' ]
+        is 1 [ '# T\n\n- a\n  - b\n\ntext **b**\n' ]
+        is 2 [ '| a | b |\n|---|---|\n| c | d |\n' ]
+        is 3 [ 'one\ntwo\n\nthree' ]
+        is 4 [ 'www.a.mn' ]
+        is 5 [ '```\ncode\n```' ]
+        is 6 [ '\n\n' ]
+        is 7 [ '- [x] a\n1. b\n> c\n---\n' ]
+        is 8 [ '```sh\nmake\n```\n3. c\n4. d\n* e\n+ f\n' ]
+        is 9 [ '#### x `y` [z](a/b.md)\n\n    far\n' ]
+        else [ 'plain' ]
+    ]
+]
+# Types a string as the keyboard does, one letter at a time.
+fn types [str s] int [
+    int n = str.len s
+    int i = 0
+    while [i lt n] [
+        int k = i add 1
+        while [k lt n and [[text.byte s, k] band 192] eq 128] [ k = k add 1 ]
+        edit.typed [text.part s, i, k]
+        i = k
+    ]
+    = 0
+]
+fn stroke [] int [
+    kit.now = kit.now add [dice 1200]
+    int k = dice 100
+    bool shift = [dice 3] eq 0
+    bool ctrl = [dice 4] eq 0
+    if [k lt 38] [
+        str s = piece [dice 34]
+        note s
+        = types s
+    ]
+    if [k lt 50] [
+        note '<enter>'
+        = [edit.key 13, false, [[dice 6] eq 0], false] as int
+    ]
+    if [k lt 60] [
+        note '<back>'
+        = [edit.key 8, ctrl, false, false] as int
+    ]
+    if [k lt 64] [
+        note '<del>'
+        = [edit.key 127, ctrl, false, false] as int
+    ]
+    if [k lt 76] [
+        int code = 1073741898 add [dice 9]
+        note '<arrow [code] [shift] [ctrl]>'
+        if [code eq 1073741900] [ code = 1073741906 ]
+        = [edit.key code, ctrl, shift, false] as int
+    ]
+    if [k lt 80] [
+        note '<tab [shift]>'
+        = [edit.key 9, false, shift, false] as int
+    ]
+    if [k lt 83] [
+        note '<move>'
+        = [edit.key [1073741905 add [dice 2]], false, false, true] as int
+    ]
+    if [k lt 87] [
+        int style = 256 shl [dice 5]
+        note '<look [style]>'
+        = edit.toggle style
+    ]
+    if [k lt 90] [
+        note '<undo>'
+        = edit.undo [[[dice 3] eq 0] as int mul 2 sub 1]
+    ]
+    if [k lt 92] [
+        note '<copy>'
+        = [edit.copy []] as int
+    ]
+    if [k lt 93] [
+        note '<cut>'
+        = edit.cut []
+    ]
+    if [k lt 95] [
+        note '<paste>'
+        = edit.paste shift
+    ]
+    if [k lt 97] [
+        int which = dice 11
+        note '<paste [which] [shift]>'
+        stage_set_clipboard [sheet which]
+        = edit.paste shift
+    ]
+    if [k lt 98] [
+        note '<all>'
+        = edit.select_all []
+    ]
+    if [k lt 99] [
+        int kind = dice 10
+        note '<turn [kind]>'
+        = edit.turn kind
+    ]
+    # Two places of the page at once, as with the mouse.
+    note '<mouse>'
+    doc.put_caret [dice doc.count], [dice 40]
+    int ap = doc.cp
+    int ab = doc.cb
+    doc.put_caret [dice doc.count], [dice 40]
+    doc.ap = ap
+    doc.ab = ab
+    = 0
+]
+fn good_place [int i, int b] bool [
+    if [i lt 0 or i ge doc.count or b lt 0] [ = false ]
+    if [b gt doc.list[i].n] [ = false ]
+    if [b eq doc.list[i].n] [ = true ]
+    = [[doc.list[i].data[b] band 192] ne 128]
+]
+fn good_tables [] bool [
+    int i = 0
+    while [i lt doc.count] [
+        if [doc.list[i].kind ne doc.cell] [
+            if [doc.list[i].first ne 0] [ = false ]
+            i = i add 1
+            continue
+        ]
+        if [doc.list[i].first ne 2] [ = false ]
+        int wide = doc.columns i
+        int end = doc.table_end i
+        if [[end sub i] mod wide ne 0] [ = false ]
+        int k = i
+        while [k lt end] [
+            bool begins = [k sub i] mod wide eq 0
+            if [k gt i and begins ne [doc.list[k].first eq 1]] [ = false ]
+            k = k add 1
+        ]
+        i = end
+    ]
+    = true
+]
+fn good_lines [] bool [
+    int i = 0
+    while [i lt doc.count] [
+        if [doc.list[i].kind eq doc.hr and doc.list[i].n gt 0] [ = false ]
+        i = i add 1
+    ]
+    = true
+]
+fn good_letters [] bool [
+    int i = 0
+    while [i lt doc.count] [
+        int left = 0
+        int k = 0
+        while [k lt doc.list[i].n] [
+            int c = doc.list[i].data[k] band 255
+            if [left gt 0] [
+                if [[c band 192] ne 128] [ = false ]
+                left = left sub 1
+            ] else [
+                if [[c band 192] eq 128] [ = false ]
+                if [c ge 194] [ left = 1 ]
+                if [c ge 224] [ left = 2 ]
+                if [c ge 240] [ left = 3 ]
+            ]
+            k = k add 1
+        ]
+        if [left ne 0] [ = false ]
+        i = i add 1
+    ]
+    = true
+]
+fn check [] bool [
+    int was = bad
+    if [not [good_place doc.cp, doc.cb] or not [good_place doc.ap, doc.ab]] [ wrong 'the caret is nowhere', null, null ]
+    if [not [good_tables []]] [ wrong 'a table fell apart', [doc.write []], null ]
+    if [not [good_lines []]] [ wrong 'words in a line', [doc.write []], null ]
+    if [not [good_letters []]] [ wrong 'half a letter', [doc.write []], null ]
+    str s = doc.write []
+    if [not str.eq s, notes.all[notes.cur].now] [ wrong 'something was not kept', s, notes.all[notes.cur].now ]
+    sys.free s
+    = bad eq was
+]
+# A note goes into a file that has something else in it, and nothing is lost.
+str last_file = '# Old\n\n- a\n- b\n'
+fn put_into [str file, str md, str said] int [
+    reads md
+    str out = keep.merge file, true
+    if [not out] [ = wrong 'the file did not take the note', file, md ]
+    reads out
+    if [not str.eq said, [letters []]] [ wrong 'the file lost something', said, [letters []] ]
+    reads file
+    str same = keep.merge file, true
+    if [not same] [ = wrong 'the file did not stay', file, null ]
+    if [not str.eq file, same] [ wrong 'the file changed by itself', file, same ]
+    = 0
+]
+# What only holds for a whole note.
+fn whole [] int [
+    int n = notes.cur
+    str s = doc.write []
+    int end = notes.all[n].count sub 1
+    if [notes.all[n].at eq end] [
+        while [notes.all[n].at gt 0] [ edit.undo -1 ]
+        while [notes.all[n].at lt end] [ edit.undo 1 ]
+        str t = doc.write []
+        if [not str.eq s, t] [ wrong 'there and back is another note', s, t ]
+    ]
+    # Lines with nothing in them are no part of a file.
+    int i = 0
+    while [i lt doc.count] [
+        bool nothing = doc.list[i].kind eq doc.p and [str.len [text.trim [doc.all_of i]]] eq 0
+        if [nothing and doc.count gt 1] [ doc.remove_paras i, 1 ] else [ i = i add 1 ]
+    ]
+    if [doc.count eq 1 and doc.list[0].n eq 0] [ = 0 ]
+    doc.settle []
+    s = doc.write []
+    # What a file says, read again, has the same words with the same looks.
+    str said = letters []
+    if [[str.len [text.trim said]] eq 0] [ = 0 ]
+    str md = mark.to_markdown []
+    reads md
+    if [not str.eq said, [letters []]] [ 
+        io.print md
+        = wrong 'Markdown lost something', said, [letters []]
+    ]
+    said = letters []
+    str once = doc.write []
+    reads [mark.to_markdown []]
+    str twice = doc.write []
+    if [not str.eq once, twice] [ wrong 'Markdown changes when it is read', once, twice ]
+    # Written into the file of another note, and into its own from before.
+    put_into last_file, md, said
+    doc.read [notes.form_at n, [notes.all[n].at div 2]]
+    doc.settle []
+    str early = mark.to_markdown []
+    reads early
+    if [str.eq early, [mark.to_markdown []]] [ put_into early, md, said ]
+    last_file = md
+    = 0
+]
+fn reads [str md] int [
+    mark.joined = true
+    str form = mark.from_markdown md
+    mark.joined = false
+    doc.read form
+    = doc.settle []
+]
+# All letters but the spaces, each with its looks and links, and the kinds.
+fn letters [] str [
+    ptr text.Text t = text.new []
+    int i = 0
+    while [i lt doc.count] [
+        int kind = doc.list[i].kind
+        int k = 0
+        if [kind ne doc.p] [
+            text.put t, 10
+            text.add_int t, kind
+            text.add_int t, doc.list[i].deep
+            text.put t, 58
+        ]
+        while [k lt doc.list[i].n] [
+            int v = doc.list[i].data[k]
+            if [not text.is_space [v band 255]] [
+                text.put t, [v band 255]
+                # Stars cannot say every mix, and then what is slanted goes first.
+                int look = [v bor doc.italic] bxor doc.italic
+                if [[look band doc.styles] ne 0] [ text.put t, [16 add [[look band doc.styles] shr 8]] ]
+                if [[v shr doc.link_shift] ne 0] [ text.put t, 1 ]
+            ]
+            k = k add 1
+        ]
+        i = i add 1
+    ]
+    str s = text.take t
+    text.free t
+    = s
+]
+fn number [str name, int other] int [
+    str s = process.env name
+    if [not s] [ = other ]
+    if [[str.len s] eq 0] [ = other ]
+    = text.int_at s, 0
+]
+fn main [] int [
+    stage_light true
+    if [not [stage_open 'fuzz', 900, 700]] [ = 2 ]
+    log = text.new []
+    seed = number 'STUB_SEED', 1
+    int most = seed add [number 'STUB_RUNS', 300]
+    str dir = process.env 'STUB_TEST'
+    notes.load dir
+    int first = seed
+    while [seed lt most and bad lt 12] [
+        state = seed mul 7919 add 17
+        text.clear log
+        int n = notes.make 0, '1\n'
+        notes.cur = 0
+        edit.show_current []
+        int k = 20 add [dice 120]
+        bool fine = true
+        while [k gt 0 and fine] [
+            stroke []
+            fine = check []
+            k = k sub 1
+        ]
+        if [fine] [ whole [] ]
+        # A few are kept to be read again.
+        if [notes.count gt 6] [ notes.remove [notes.count sub 1] ]
+        seed = seed add 1
+    ]
+    str now = text.own notes.all[0].now
+    str old = notes.form_at 0, [notes.all[0].count div 2]
+    int half = notes.all[0].count div 2
+    notes.save []
+    notes.load dir
+    if [not str.eq now, notes.all[0].now] [ wrong 'saved another note', now, notes.all[0].now ]
+    if [not str.eq old, [notes.form_at 0, half]] [ wrong 'saved another past', old, [notes.form_at 0, half] ]
+    int written = seed sub first
+    io.print '[written] notes written at random, [bad] problems'
+    = [bad ne 0] as int
+]

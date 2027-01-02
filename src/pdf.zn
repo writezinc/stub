@@ -1,0 +1,198 @@
+# The note on paper: A4, with the same letters and the same rows as on the page.
+use 'rve' only [prose_rows, prose_row_y, prose_row_h, prose_row_base, prose_print]
+use './text.zn' as text
+use './kit.zn' as kit
+use './doc.zn' as doc
+use './page.zn' as page
+use './notes.zn' as notes
+
+link 'cairo'
+extern fn cairo_pdf_surface_create [str file, float w, float h] ptr char
+extern fn cairo_surface_status [ptr char surface] int
+extern fn cairo_surface_finish [ptr char surface] int
+extern fn cairo_surface_destroy [ptr char surface] int
+extern fn cairo_create [ptr char surface] ptr char
+extern fn cairo_destroy [ptr char ctx] int
+extern fn cairo_scale [ptr char ctx, float x, float y] int
+extern fn cairo_translate [ptr char ctx, float x, float y] int
+extern fn cairo_save [ptr char ctx] int
+extern fn cairo_restore [ptr char ctx] int
+extern fn cairo_show_page [ptr char ctx] int
+extern fn cairo_set_source_rgb [ptr char ctx, float r, float g, float b] int
+extern fn cairo_new_path [ptr char ctx] int
+extern fn cairo_arc [ptr char ctx, float x, float y, float r, float a, float b] int
+extern fn cairo_close_path [ptr char ctx] int
+extern fn cairo_fill [ptr char ctx] int
+extern fn cairo_move_to [ptr char ctx, float x, float y] int
+extern fn cairo_line_to [ptr char ctx, float x, float y] int
+extern fn cairo_set_line_width [ptr char ctx, float w] int
+extern fn cairo_stroke [ptr char ctx] int
+extern fn cairo_tag_begin [ptr char ctx, str name, str facts] int
+extern fn cairo_tag_end [ptr char ctx, str name] int
+
+# CSS pixels: 794 by 1123, with 57 at the sides, which leaves the 680 of the page.
+float paper_w = 794.0
+float paper_h = 1123.0
+float side = 57.0
+float room = 1009.0
+
+fn color [ptr char ctx, int c] int [ = cairo_set_source_rgb ctx, [[[c shr 16] band 255] div 255.0], [[[c shr 8] band 255] div 255.0], [[c band 255] div 255.0] ]
+fn box [ptr char ctx, float x, float y, float w, float h, float r, int c] int [
+    color ctx, c
+    cairo_new_path ctx
+    cairo_arc ctx, [x add w sub r], [y add r], r, -1.5708, 0.0
+    cairo_arc ctx, [x add w sub r], [y add h sub r], r, 0.0, 1.5708
+    cairo_arc ctx, [x add r], [y add h sub r], r, 1.5708, 3.1416
+    cairo_arc ctx, [x add r], [y add r], r, 3.1416, 4.7124
+    cairo_close_path ctx
+    = cairo_fill ctx
+]
+fn dot [ptr char ctx, float x, float y, float r, int c] int [
+    color ctx, c
+    cairo_new_path ctx
+    cairo_arc ctx, x, y, r, 0.0, 6.2832
+    = cairo_fill ctx
+]
+
+# A place on the paper that opens an address.
+fn press [ptr char ctx, float x, float y, float w, float h, str url] int [
+    ptr text.Text t = text.new []
+    text.add t, 'rect=['
+    text.add_int t, [x as int]
+    text.put t, 32
+    text.add_int t, [y as int]
+    text.put t, 32
+    text.add_int t, [w as int]
+    text.put t, 32
+    text.add_int t, [h as int]
+    text.add t, '] uri=\''
+    int i = 0
+    while [i lt str.len url] [
+        int c = text.byte url, i
+        if [c eq 39 or c eq 92] [ text.put t, 92 ]
+        text.put t, c
+        i = i add 1
+    ]
+    text.add t, '\''
+    str facts = text.take t
+    text.free t
+    cairo_tag_begin ctx, 'Link', facts
+    cairo_tag_end ctx, 'Link'
+    sys.free facts
+    = 0
+]
+
+# Lays the page out as wide as the paper, writes it, and puts it back.
+pub fn write [str file] bool [
+    ptr char surface = cairo_pdf_surface_create file, 595.28, 841.89
+    if [[cairo_surface_status surface] ne 0] [
+        cairo_surface_destroy surface
+        = false
+    ]
+    ptr char ctx = cairo_create surface
+    cairo_scale ctx, 0.75, 0.75
+    page.paper_wide = 680.0
+    page.lay_out []
+    int gray = 5592405
+    int soft = 16053492
+    float shift = side sub page.left
+    # What is at `top` on the page is at the top of this sheet.
+    float top = page.above
+    int i = 0
+    while [i lt doc.count] [
+        int kind = doc.list[i].kind
+        float x = doc.list[i].x add shift
+        float h = doc.list[i].h
+        # A cell, a box and a short line stay whole, and a heading stays with
+        # what is under it.
+        bool whole = h lt room and [kind ge doc.quote or h lt 140.0]
+        float with = h
+        if [doc.is_head kind and i add 1 lt doc.count] [ with = h add 60.0 ]
+        if [doc.list[i].y add with sub top gt room and [whole or doc.is_head kind] and [kind ne doc.cell or doc.list[i].first ne 0]] [
+            cairo_show_page ctx
+            top = doc.list[i].y
+        ]
+        float y = doc.list[i].y sub top add side
+        if [kind eq doc.hr] [
+            float cx = side add 340.0
+            dot ctx, [cx sub 22.0], [y add 2.5], 2.0, gray
+            dot ctx, cx, [y add 2.5], 2.0, gray
+            dot ctx, [cx add 22.0], [y add 2.5], 2.0, gray
+        ]
+        if [[kind eq doc.quote or kind eq doc.pre] and whole] [ box ctx, x, y, doc.list[i].w, h, 14.0, soft ]
+        if [kind eq doc.cell] [
+            int c = soft
+            if [i sub [doc.table_start i] lt [doc.columns i]] [ c = 15395562 ]
+            box ctx, x, y, doc.list[i].w, h, 7.0, c
+        ]
+        int p = doc.list[i].prose
+        float ox = x add doc.list[i].tx
+        int r = 0
+        int rows = prose_rows p
+        while [r lt rows] [
+            float ry = doc.list[i].y add doc.list[i].ty add [prose_row_y p, r]
+            if [ry add [prose_row_h p, r] sub top gt room] [
+                cairo_show_page ctx
+                top = ry
+            ]
+            float oy = doc.list[i].y add doc.list[i].ty sub top add side
+            if [r eq 0] [
+                float base = oy add [page.first_base i]
+                if [kind eq doc.ul] [ dot ctx, [x add [page.em mul 0.7]], [base sub [page.em mul 0.33]], [page.em mul 0.165], gray ]
+                if [kind eq doc.ol] [
+                    color ctx, gray
+                    int k = page.number_prose i
+                    prose_print k, 0, ctx, [ox sub page.number_wide sub [page.em mul 0.28]], [oy sub page.number_top]
+                ]
+                if [kind eq doc.todo] [
+                    int c = 14540253
+                    if [doc.list[i].done] [ c = 0 ]
+                    box ctx, x, [oy add [page.em mul 0.26]], [page.em mul 1.2], [page.em mul 1.2], [page.em mul 0.36], c
+                    if [doc.list[i].done] [
+                        color ctx, 16777215
+                        cairo_set_line_width ctx, [page.em mul 0.13]
+                        cairo_move_to ctx, [x add [page.em mul 0.34]], [oy add [page.em mul 0.88]]
+                        cairo_line_to ctx, [x add [page.em mul 0.53]], [oy add [page.em mul 1.08]]
+                        cairo_line_to ctx, [x add [page.em mul 0.86]], [oy add [page.em mul 0.64]]
+                        cairo_stroke ctx
+                    ]
+                ]
+            ]
+            lines ctx, i, r, ox, oy, true
+            color ctx, 0
+            if [kind eq doc.todo and doc.list[i].done] [ color ctx, gray ]
+            prose_print p, r, ctx, ox, oy
+            lines ctx, i, r, ox, oy, false
+            r = r add 1
+        ]
+        i = i add 1
+    ]
+    cairo_show_page ctx
+    cairo_destroy ctx
+    cairo_surface_finish surface
+    bool ok = [cairo_surface_status surface] eq 0
+    cairo_surface_destroy surface
+    page.paper_wide = 0.0
+    page.lay_out []
+    = ok
+]
+# The marks behind a row, or the lines under and through it.
+fn lines [ptr char ctx, int i, int r, float ox, float oy, bool behind] int [
+    int n = page.row_runs i, r
+    int k = 0
+    while [k lt n] [
+        page.Run run = page.run_list[k]
+        float base = oy add [prose_row_base doc.list[i].prose, r]
+        float s = page.size_of doc.list[i].kind
+        if [behind and run.what eq 0] [ box ctx, [ox add run.x sub [s mul 0.12]], [base sub [s mul 1.049]], [run.w add [s mul 0.24]], [s mul 1.37], 4.0, [kit.mix [kit.color_of_pencil notes.pencil], 16777215, 0.5] ]
+        if [behind and run.what eq 3] [ box ctx, [ox add run.x sub [s mul 0.14]], [base sub s], [run.w add [s mul 0.28]], [s mul 1.36], 5.0, 15395562 ]
+        if [not behind and run.what gt 0 and run.what lt 3] [
+            float y = base add 3.0
+            if [run.what eq 2] [ y = base sub [s mul 0.31] ]
+            box ctx, [ox add run.x], y, run.w, 1.2, 0.0, 0
+            if [run.what eq 1] [ press ctx, [ox add run.x], [base sub s], run.w, [s mul 1.3], [doc.url run.link] ]
+        ]
+        k = k add 1
+    ]
+    = 0
+]

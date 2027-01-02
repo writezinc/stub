@@ -1,0 +1,293 @@
+# The windows of Stub are sheets over the page. One at a time.
+use 'rve' only [stage_w, stage_h, paint_fill, paint_round, paint_ring, paint_shadow, paint_gradient_alpha, paint_layer, paint_layer_end, text_measure, paint_text, cursor_arrow, cursor_text, cursor_hand]
+use './text.zn' as text
+use './kit.zn' as kit
+use './ink.zn' as ink
+use './art.zn' as art
+use './words.zn' as say
+use './toast.zn' as toast
+use './ids.zn' as ids
+
+pub int none = 0
+pub int box = 1
+pub int day = 2
+pub int settings = 3
+pub int save = 4
+pub int trash = 5
+pub int update = 6
+pub int keys = 7
+pub int hello = 8
+
+# Which one is open, and since when.
+pub int win = 0
+pub int since = 0
+int left_at = 0
+# What app.zn does when it is gone.
+pub int then_do = 0
+pub int then_arg = 0
+pub float scroll = 0.0
+pub float tall = 0.0
+pub float shown = 0.0
+# How much stays at the top while the rest moves.
+pub float pinned = 0.0
+
+pub fn open [int which] int [
+    win = which
+    since = kit.now
+    toast.hide []
+    left_at = 0
+    then_do = 0
+    scroll = 0.0
+    kit.floor = 1
+    kit.focus 0, 0, false
+    sure_what = 0
+    kit.dirty = true
+    = 0
+]
+pub fn close [int what, int arg] int [
+    if [win eq 0 or left_at ne 0] [ = 0 ]
+    left_at = kit.now
+    then_do = what
+    then_arg = arg
+    kit.dirty = true
+    = 0
+]
+pub fn leaving [] bool [ = left_at ne 0 ]
+# How much of it is still there.
+pub fn left [] float [ = 1.0 sub [kit.part left_at, 0, 150] ]
+# True once, when the window is gone.
+pub fn is_gone [bool now] bool [
+    if [win eq 0 or left_at eq 0] [ = false ]
+    if [not now and not kit.still and kit.now sub left_at lt 150] [
+        kit.moving = true
+        = false
+    ]
+    win = 0
+    left_at = 0
+    kit.floor = 0
+    kit.focus 0, 0, false
+    kit.dirty = true
+    = true
+]
+
+# ---- Something that has to be pressed twice -------------------------------
+
+int sure_what = 0
+int sure_arg = 0
+int sure_at = 0
+pub fn is_sure [int what, int arg] bool [
+    if [sure_what ne what or sure_arg ne arg] [ = false ]
+    if [kit.now sub sure_at gt 3500] [
+        sure_what = 0
+        = false
+    ]
+    kit.later [3510 sub [kit.now sub sure_at]]
+    = true
+]
+pub fn ask_sure [int what, int arg] bool [
+    if [is_sure what, arg] [
+        sure_what = 0
+        = true
+    ]
+    sure_what = what
+    sure_arg = arg
+    sure_at = kit.now
+    kit.dirty = true
+    = false
+]
+
+# ---- Drawing --------------------------------------------------------------
+
+pub float x = 0.0
+pub float y = 0.0
+pub float w = 0.0
+float most = 0.0
+bool lifted = false
+float lift_grown = 1.0
+int lift_alpha = 255
+# Dims the page and says where the window is.
+pub fn place [float width, float part] int [
+    float a = kit.bend kit.ease, [kit.part since, 0, 200]
+    if [left_at ne 0] [ a = 1.0 sub [kit.part left_at, 0, 150] ]
+    kit.level = 1
+    paint_fill 0.0, 0.0, [[stage_w []] add 0.0], [[stage_h []] add 0.0], 0, [kit.light [part mul a]]
+    kit.zone_plain ids.veil, 0, 0.0, 0.0, [[stage_w []] add 0.0], [[stage_h []] add 0.0], cursor_arrow
+    w = kit.low width, [[stage_w []] sub 32.0]
+    x = kit.whole [[[stage_w []] sub w] div 2.0]
+    most = [stage_h []] sub 48.0
+    pinned = 0.0
+    # The box grows and shrinks while one types, so its top stays where it is.
+    if [win eq box] [
+        y = kit.whole [kit.low 88.0, [[stage_h []] mul 0.08]]
+        most = [stage_h []] sub y sub 24.0
+    ]
+    lift_grown = 1.0
+    lift_alpha = 255
+    if [left_at ne 0] [
+        float p = kit.bend kit.ease, [kit.part left_at, 0, 150]
+        lift_grown = 1.0 sub [0.02 mul p]
+        lift_alpha = kit.light [1.0 sub p]
+    ] else [
+        float p = kit.bend kit.soft_out, [kit.part since, 0, 320]
+        lift_grown = 0.96 add [0.04 mul p]
+        lift_alpha = kit.light p
+    ]
+    = 0
+]
+# The sheet itself, as high as it has to be. Things painted until `end_sheet`
+# belong to it; the height is at most what fits.
+pub fn begin_sheet [float high] float [
+    tall = high
+    shown = kit.low high, most
+    if [win ne box] [ y = kit.whole [[[stage_h []] sub shown] div 2.0] ]
+    scroll = kit.between scroll, 0.0, [tall sub shown]
+    lifted = false
+    if [lift_alpha lt 255] [ lifted = paint_layer [x sub 60.0], [y sub 40.0], [w add 120.0], [shown add 120.0] ]
+    int shade = 110
+    if [not kit.dark] [ shade = 46 ]
+    paint_shadow x, [y add 18.0], w, shown, 14.0, 48.0, 0, shade
+    paint_round x, y, w, shown, 14.0, kit.s1, 255
+    if [kit.dark] [ paint_ring x, y, w, shown, 14.0, 1.0, kit.s3, 255 ]
+    kit.zone_plain ids.sheet, 0, x, y, w, shown, cursor_arrow
+    = y sub scroll
+]
+# Cuts what moves, in this place or in all of the sheet under what is pinned.
+pub fn cut [float cx, float cy, float cw, float ch] int [
+    float a = kit.high cy, [y add pinned]
+    float b = kit.low [cy add ch], [y add shown]
+    if [b lt a] [ b = a ]
+    = kit.clip cx, a, cw, [b sub a]
+]
+pub fn cut_all [] int [
+    if [tall le shown] [ = 0 ]
+    = kit.clip x, [y add pinned], w, [shown sub pinned]
+]
+# Ends what moves. It fades out where it goes on.
+pub fn cut_done [] int [
+    if [tall le shown] [ = 0 ]
+    kit.unclip []
+    if [kit.dry] [ = 0 ]
+    float up = kit.low 1.0, [scroll div 16.0]
+    float down = kit.low 1.0, [[tall sub shown sub scroll] div 16.0]
+    if [up gt 0.0] [ paint_gradient_alpha [x add 1.0], [y add pinned], [w sub 2.0], 20.0, 0.0, kit.s1, [kit.light up], kit.s1, 0, true ]
+    if [down gt 0.0] [ paint_gradient_alpha [x add 1.0], [y add shown sub 41.0], [w sub 2.0], 40.0, 13.0, kit.s1, 0, kit.s1, [kit.light down], true ]
+    = 0
+]
+pub fn end_sheet [] int [
+    if [lifted] [ paint_layer_end lift_grown, [x add [w div 2.0]], [y add [shown div 2.0]], 0.0, 0.0, lift_alpha ]
+    lifted = false
+    = 0
+]
+# The title and the button that closes. They stay while the rest moves.
+pub float head_h = 60.0
+pub fn head [str title] int [
+    kit.line [x add 24.0], [y add 30.0], title, null, 16.0, 700, -0.16, kit.tx, 255
+    kit.square ids.close, 0, [x add w sub 50.0], [y add 10.0], art.close_icon, 16.0, false
+    = 0
+]
+pub fn heading [float top, str s] float [
+    kit.words [x add 24.0], [top add 10.5], s, 14.0, 600, kit.tx, 255
+    = top add 29.0
+]
+pub fn fine [float top, str s, float width] float [ = top add [kit.block_even [x add 24.0], top, s, 13.0, 400, 19.5, width, kit.mu, 255] ]
+
+# One of a few buttons, where one is chosen.
+pub fn choice [int what, int arg, float cx, float cy, float cw, float ch, str s, str family, bool on] int [
+    int ground = kit.mix kit.tx, kit.s2, [kit.over [what mul 4096 add arg], on]
+    float lit = kit.over [what mul 4096 add arg add 2048], [kit.hot what, arg]
+    int color = kit.mix kit.tx, kit.mu, lit
+    int weight = 500
+    if [on] [
+        color = kit.bg
+        weight = 600
+    ]
+    float down = 1.0
+    if [kit.held what, arg] [ down = 0.97 ]
+    float grown = kit.go [what mul 4096 add arg add 8000000], down, 160, kit.ease
+    bool own = false
+    if [grown lt 0.9995 and not kit.dry] [ own = paint_layer cx, cy, cw, ch ]
+    paint_round cx, cy, cw, ch, 10.0, ground, 255
+    if [s] [
+        if [family] [ kit.line_mid [cx add [cw div 2.0]], [cy add [ch div 2.0]], s, family, 14.0, weight, color, 255 ]
+        else [ kit.words_mid [cx add [cw div 2.0]], [cy add [ch div 2.0]], s, 14.0, weight, color, 255 ]
+    ]
+    kit.zone what, arg, cx, cy, cw, ch, 10.0
+    if [own] [ paint_layer_end grown, [cx add [cw div 2.0]], [cy add [ch div 2.0]], 0.0, 0.0, 255 ]
+    = color
+]
+pub fn third [] float [ = [w sub 48.0 sub 16.0] div 3.0 ]
+pub fn choice_x [int k] float [ = x add 24.0 add [k mul [[third []] add 8.0]] ]
+
+# Three words side by side in one bar, where one is chosen. The numbers of the
+# choices begin with `first`.
+pub fn bar [int what, int first, float bx, float by, float bw, int chosen, str a, str b, str c] int [
+    paint_round bx, by, bw, 36.0, 10.0, kit.s2, 255
+    float each = [bw sub 6.0] div 3.0
+    float at = kit.go [what mul 4096 add first add 9000000], [chosen add 0.0], 220, kit.soft_out
+    int pill = kit.tx
+    paint_round [bx add 3.0 add [at mul each]], [by add 3.0], each, 30.0, 7.0, pill, 255
+    int k = 0
+    while [k lt 3] [
+        str s = a
+        if [k eq 1] [ s = b ]
+        if [k eq 2] [ s = c ]
+        bool on = k eq chosen
+        int color = kit.mix kit.tx, kit.mu, [kit.over [what mul 4096 add first add k add 2048], [kit.hot what, [first add k]]]
+        int weight = 500
+        if [on] [
+            color = kit.bg
+            weight = 600
+        ]
+        float mid = bx add 3.0 add [[k add 0.5] mul each]
+        float sw = kit.low [text_measure s, 13.0, weight], [each sub 8.0]
+        kit.words_fit [mid sub [sw div 2.0]], [by add 18.0], s, 13.0, weight, color, 255, [sw add 0.5]
+        kit.zone_in what, [first add k], [bx add 3.0 add [k mul each]], [by add 3.0], each, 30.0, 7.0
+        k = k add 1
+    ]
+    = 0
+]
+
+# Buttons at the right end, the last one the main one. Returns where they begin.
+pub fn foot [float top, int what, str soft, int soft_arg, str main, int main_arg] float [
+    float right = x add w sub 24.0
+    if [main] [
+        float bw = kit.button_w main, 14.0, 16.0
+        right = right sub bw
+        kit.button what, main_arg, right, top, bw, 36.0, main, 14.0, 0
+    ]
+    if [soft] [
+        float bw = kit.button_w soft, 14.0, 16.0
+        right = right sub 8.0 sub bw
+        kit.button what, soft_arg, right, top, bw, 36.0, soft, 14.0, 1
+    ]
+    = right
+]
+
+# A cup of six pencils to choose from.
+pub fn cup [float top] float [
+    top = heading top, [say.w_pencils []]
+    = cup_in [x add 24.0], top, [w sub 48.0]
+]
+pub fn cup_in [float cx, float top, float cw] float [
+    paint_round cx, top, cw, 92.0, 12.0, kit.s2, 255
+    cut cx, top, cw, 92.0
+    float each = [cw sub 16.0] div 6.0
+    int k = 0
+    while [k lt 6] [
+        float px = cx add 8.0 add [k mul each]
+        float down = 44.0
+        if [kit.hot ids.cup, k] [ down = 36.0 ]
+        if [kit.pencil eq k] [ down = 12.0 ]
+        down = kit.go [7100 add k], down, 320, kit.spring
+        ink.pencil [px add [each div 2.0]], [top add down], 120.0, 90.0, k, kit.tx, 255
+        k = k add 1
+    ]
+    kit.unclip []
+    cut_all []
+    k = 0
+    while [k lt 6] [
+        kit.zone_in ids.cup, k, [cx add 8.0 add [k mul each]], top, each, 92.0, 12.0
+        k = k add 1
+    ]
+    = top add 92.0
+]

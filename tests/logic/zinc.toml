@@ -1,0 +1,7 @@
+[package]
+name = "stub-logic"
+version = "0.1.0"
+entry = "main.zn"
+
+[dependencies]
+rve = { path = "../../../rve", version = "^0.1.0" }

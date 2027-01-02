@@ -1,0 +1,683 @@
+# The notes, what each of them has ever been, the settings, and the words of
+# every day. Every note is a file of its own, written anew when it changed.
+use './text.zn' as text
+
+extern fn mkdir [str path, int mode] int
+
+pub struct Step [
+    # When, and where the caret was, or -1.
+    pub int t
+    pub int cp
+    pub int cb
+    bool typed
+    # How long the whole text is.
+    pub int size
+    # The text itself, or what changed: so many bytes of the step before at the
+    # front and at the end, and this between.
+    int front
+    int back
+    str words
+]
+pub struct Note [
+    pub str id
+    pub bool open
+    # When it was deleted, or 0.
+    pub int gone
+    pub ptr Step steps
+    pub int count
+    int room
+    pub int at
+    # The file it was saved in, and what is wrong with it: 1 moved, 2 stuck,
+    # 3 changed by another program.
+    pub str file
+    pub int trouble
+    # Which bytes that file had when it was read or written here, or 0.
+    pub int stamp
+    # Its text now, and its first line.
+    pub str now
+    pub str name
+    bool changed
+]
+pub ptr Note all = null
+pub int count = 0
+int room = 0
+pub int cur = 0
+
+pub int kept_days = 30
+int most_steps = 1500
+int whole_every = 24
+
+# ---- Settings -------------------------------------------------------------
+
+pub int look = 0
+pub int pencil = 0
+pub int letters = 0
+pub int size = 1
+pub bool fade = true
+pub bool spell = false
+pub int lang = 0
+pub bool start = false
+pub bool updates = true
+pub int behind = 0
+pub bool met = false
+pub int win_w = 1180
+pub int win_h = 800
+pub bool win_big = false
+pub str folder = ''
+# Words the dictionary does not know and should leave, with a line for each.
+pub str known = '\n'
+bool own_changed = false
+
+struct Day [
+    int day
+    int words
+]
+ptr Day days = null
+int day_count = 0
+int day_room = 0
+pub fn words_on [int day] int [
+    int i = day_count sub 1
+    while [i ge 0] [
+        if [days[i].day eq day] [ = days[i].words ]
+        i = i sub 1
+    ]
+    = 0
+]
+pub fn add_words [int day, int n] int [
+    own_changed = true
+    int i = day_count sub 1
+    while [i ge 0] [
+        if [days[i].day eq day] [
+            days[i].words = days[i].words add n
+            = 0
+        ]
+        i = i sub 1
+    ]
+    if [day_count eq day_room] [
+        int more = day_room mul 2 add 64
+        ptr Day next = sys.alloc more
+        i = 0
+        while [i lt day_count] [
+            next[i] = days[i]
+            i = i add 1
+        ]
+        if [days] [ sys.free days ]
+        days = next
+        day_room = more
+    ]
+    days[day_count] = Day [day, n]
+    day_count = day_count add 1
+    = 0
+]
+pub fn written [] int [
+    int all_words = 0
+    int i = 0
+    while [i lt day_count] [
+        all_words = all_words add days[i].words
+        i = i add 1
+    ]
+    = all_words
+]
+pub fn changed_own [] int [
+    own_changed = true
+    = 0
+]
+
+# ---- History --------------------------------------------------------------
+
+fn undo_delta [str before, Step s] str [
+    if [s.front lt 0] [ = text.own s.words ]
+    int n = str.len before
+    ptr text.Text t = text.new []
+    text.add_part t, before, 0, s.front
+    text.add t, s.words
+    text.add_part t, before, [n sub s.back], n
+    str out = text.take t
+    text.free t
+    = out
+]
+# The note as it was at a step. The caller frees it.
+pub fn form_at [int note, int i] str [
+    int k = i
+    while [k gt 0 and all[note].steps[k].front ge 0] [ k = k sub 1 ]
+    str s = text.own all[note].steps[k].words
+    while [k lt i] [
+        k = k add 1
+        str next = undo_delta s, all[note].steps[k]
+        sys.free s
+        s = next
+    ]
+    = s
+]
+fn write_step [int note, int i, str s] int [
+    int n = str.len s
+    int front = 0 sub 1
+    int back = 0
+    str words = null
+    # Now and then the whole text, so that no step is far from one.
+    int k = i sub 1
+    while [k ge 0 and i sub k lt whole_every] [
+        if [all[note].steps[k].front lt 0] [ front = 0 ]
+        k = k sub 1
+    ]
+    if [front eq 0] [
+        str before = form_at note, [i sub 1]
+        int m = str.len before
+        int least = n
+        if [m lt least] [ least = m ]
+        front = text.same_front s, before, least
+        back = text.same_back s, n, before, m, [least sub front]
+        words = str.slice s, front, [n sub back]
+        sys.free before
+    ] else [ words = text.own s ]
+    if [all[note].steps[i].words] [ sys.free all[note].steps[i].words ]
+    all[note].steps[i].front = front
+    all[note].steps[i].back = back
+    all[note].steps[i].words = words
+    all[note].steps[i].size = n
+    = 0
+]
+fn room_for_step [int note] int [
+    if [all[note].count lt all[note].room] [ = 0 ]
+    int more = all[note].room mul 2 add 16
+    ptr Step next = sys.alloc more
+    int i = 0
+    while [i lt all[note].count] [
+        next[i] = all[note].steps[i]
+        i = i add 1
+    ]
+    if [all[note].steps] [ sys.free all[note].steps ]
+    all[note].steps = next
+    all[note].room = more
+    = 0
+]
+fn add_raw [int note, int t, int cp, int cb, bool typed] int [
+    room_for_step note
+    int i = all[note].count
+    all[note].steps[i] = Step [t, cp, cb, typed, 0, 0, 0, null]
+    all[note].count = i add 1
+    = i
+]
+# Forgets the steps from `from` for `n`, and says the next one whole.
+fn forget [int note, int from, int n] int [
+    str after = form_at note, [from add n]
+    int i = from
+    while [i lt from add n] [
+        sys.free all[note].steps[i].words
+        i = i add 1
+    ]
+    i = from
+    while [i add n lt all[note].count] [
+        all[note].steps[i] = all[note].steps[i add n]
+        i = i add 1
+    ]
+    all[note].count = all[note].count sub n
+    sys.free all[note].steps[from].words
+    all[note].steps[from].front = 0 sub 1
+    all[note].steps[from].back = 0
+    all[note].steps[from].words = after
+    = 0
+]
+pub fn add_step [int note, str s, int t, int cp, int cb, bool typed] int [
+    int i = add_raw note, t, cp, cb, typed
+    write_step note, i, s
+    if [all[note].count gt most_steps] [ forget note, 1, 300 ]
+    all[note].at = all[note].count sub 1
+    = freshen note
+]
+# Puts something else in the newest step: a word that is still being typed.
+pub fn change_step [int note, str s, int t, int cp, int cb] int [
+    int i = all[note].count sub 1
+    all[note].steps[i].t = t
+    all[note].steps[i].cp = cp
+    all[note].steps[i].cb = cb
+    write_step note, i, s
+    = freshen note
+]
+pub fn last_typed [int note] bool [ = all[note].steps[all[note].count sub 1].typed ]
+# Goes on from an older step: it becomes the newest too.
+pub fn go_on [int note] int [
+    if [all[note].at ge all[note].count sub 1] [ = 0 ]
+    str s = form_at note, all[note].at
+    Step old = all[note].steps[all[note].at]
+    add_step note, s, [text.now []], old.cp, old.cb, false
+    sys.free s
+    = 0
+]
+pub fn go_to [int note, int at] int [
+    all[note].at = at
+    = freshen note
+]
+# What the past shows when it is pulled: all steps up to where the note is.
+pub fn steps [int note] int [ = all[note].at ]
+
+pub fn first_line [str s] str [
+    int i = 0
+    int n = str.len s
+    while [i lt n] [
+        # What a file says to other programs at its top is no name.
+        bool for_others = i eq 0 and [text.byte s, 1] eq 6 and text.same_at s, 2, '---'
+        str line = text.trim [text.line_words s, i]
+        i = text.next_line
+        if [[str.len line] gt 0 and not for_others] [ = line ]
+    ]
+    = ''
+]
+pub fn freshen [int note] int [
+    if [all[note].now] [ sys.free all[note].now ]
+    all[note].now = form_at note, all[note].at
+    if [all[note].name] [ sys.free all[note].name ]
+    str line = first_line all[note].now
+    int n = str.len line
+    if [n gt 120] [
+        n = 120
+        while [[[text.byte line, n] band 192] eq 128] [ n = n sub 1 ]
+    ]
+    all[note].name = str.slice line, 0, n
+    = touch note
+]
+pub fn touch [int note] int [
+    all[note].changed = true
+    = 0
+]
+pub fn is_empty [int note] bool [ = [str.len all[note].name] eq 0 ]
+
+# ---- The list -------------------------------------------------------------
+
+int made_ids = 0
+fn new_id [] str [
+    made_ids = made_ids add 1
+    str a = int.str [text.now []]
+    str b = str.concat a, '-'
+    sys.free a
+    str c = int.str made_ids
+    a = str.concat b, c
+    sys.free b
+    sys.free c
+    = a
+]
+pub fn insert [int at, str id] int [
+    if [count eq room] [
+        int more = room mul 2 add 16
+        ptr Note next = sys.alloc more
+        int i = 0
+        while [i lt count] [
+            next[i] = all[i]
+            i = i add 1
+        ]
+        if [all] [ sys.free all ]
+        all = next
+        room = more
+    ]
+    int i = count
+    while [i gt at] [
+        all[i] = all[i sub 1]
+        i = i sub 1
+    ]
+    all[at] = Note [id, true, 0, null, 0, 0, 0, null, 0, 0, null, null, true]
+    count = count add 1
+    if [cur ge at and count gt 1] [ cur = cur add 1 ]
+    own_changed = true
+    = at
+]
+pub fn make [int at, str words] int [
+    insert at, [new_id []]
+    add_step at, words, [text.now []], [0 sub 1], 0, false
+    = at
+]
+fn note_path [str id] str [
+    str a = str.concat id, '.note'
+    str out = path.join place, a
+    sys.free a
+    = text.temp out
+]
+pub fn remove [int i] int [
+    str file = note_path all[i].id
+    if [fs.exists file] [ fs.remove file ]
+    int k = 0
+    while [k lt all[i].count] [
+        sys.free all[i].steps[k].words
+        k = k add 1
+    ]
+    if [all[i].steps] [ sys.free all[i].steps ]
+    if [all[i].now] [ sys.free all[i].now ]
+    if [all[i].name] [ sys.free all[i].name ]
+    if [all[i].file] [ sys.free all[i].file ]
+    sys.free all[i].id
+    k = i
+    while [k add 1 lt count] [
+        all[k] = all[k add 1]
+        k = k add 1
+    ]
+    count = count sub 1
+    if [cur gt i] [ cur = cur sub 1 ]
+    own_changed = true
+    = 0
+]
+pub fn by_id [str id] int [
+    int i = 0
+    while [i lt count] [
+        if [str.eq all[i].id, id] [ = i ]
+        i = i add 1
+    ]
+    = 0 sub 1
+]
+pub fn set_file [int i, str file] int [
+    # It may be given its own name again.
+    str next = null
+    if [file] [ next = text.own file ]
+    if [all[i].file] [ sys.free all[i].file ]
+    all[i].file = next
+    all[i].stamp = 0
+    = touch i
+]
+pub fn open_count [] int [
+    int n = 0
+    int i = 0
+    while [i lt count] [
+        if [all[i].open] [ n = n add 1 ]
+        i = i add 1
+    ]
+    = n
+]
+
+# ---- On disk --------------------------------------------------------------
+
+pub str place = ''
+# False when the last write did not work: the disk is full, or not ours.
+pub bool fine = true
+
+fn write_whole [str file, str s] bool [
+    str next = str.concat file, '.new'
+    int ok = fs.write_text next, s
+    if [ok ne 0] [ ok = fs.rename next, file ]
+    sys.free next
+    = ok ne 0
+]
+fn put_number [ptr text.Text t, int v] int [
+    text.add_int t, v
+    = text.put t, 32
+]
+fn write_note [int i] bool [
+    ptr text.Text t = text.new []
+    text.add t, 'stub 2\n'
+    put_number t, all[i].gone
+    put_number t, all[i].at
+    put_number t, all[i].trouble
+    if [all[i].open] [ put_number t, 1 ] else [ put_number t, 0 ]
+    put_number t, all[i].stamp
+    if [all[i].file] [ text.add t, all[i].file ]
+    text.put t, 10
+    int k = 0
+    while [k lt all[i].count] [
+        Step s = all[i].steps[k]
+        put_number t, s.t
+        put_number t, s.cp
+        put_number t, s.cb
+        if [s.typed] [ put_number t, 1 ] else [ put_number t, 0 ]
+        put_number t, s.size
+        put_number t, s.front
+        put_number t, s.back
+        text.add_int t, [str.len s.words]
+        text.put t, 10
+        text.add t, s.words
+        text.put t, 10
+        k = k add 1
+    ]
+    str out = text.take t
+    text.free t
+    bool ok = write_whole [note_path all[i].id], out
+    sys.free out
+    = ok
+]
+int cursor = 0
+fn next_number [str s] int [
+    int v = text.int_at s, cursor
+    cursor = text.number_end add 1
+    = v
+]
+fn read_note [str id] int [
+    str file = note_path id
+    if [not fs.exists file] [ = 0 sub 1 ]
+    str s = fs.read_text file
+    if [not s] [ = 0 sub 1 ]
+    int n = str.len s
+    bool older = str.starts s, 'stub 1\n'
+    if [not older and not str.starts s, 'stub 2\n'] [
+        sys.free s
+        = 0 sub 1
+    ]
+    int i = insert count, [text.own id]
+    cursor = 7
+    all[i].gone = next_number s
+    int at = next_number s
+    all[i].trouble = next_number s
+    all[i].open = [next_number s] eq 1
+    if [not older] [ all[i].stamp = next_number s ]
+    int end = cursor
+    while [end lt n and [text.byte s, end] ne 10] [ end = end add 1 ]
+    if [end gt cursor] [ all[i].file = str.slice s, cursor, end ]
+    cursor = end add 1
+    while [cursor lt n] [
+        int t = next_number s
+        int cp = next_number s
+        int cb = next_number s
+        bool typed = [next_number s] eq 1
+        int size_ = next_number s
+        int front = next_number s
+        int back = next_number s
+        int length = next_number s
+        # A file that ends too early keeps the steps before.
+        if [cursor add length ge n add 1 or length lt 0] [ break ]
+        int k = add_raw i, t, cp, cb, typed
+        if [k eq 0] [ front = 0 sub 1 ]
+        all[i].steps[k].size = size_
+        all[i].steps[k].front = front
+        all[i].steps[k].back = back
+        all[i].steps[k].words = str.slice s, cursor, [cursor add length]
+        cursor = cursor add length add 1
+    ]
+    sys.free s
+    if [all[i].count eq 0] [ add_step i, '', [text.now []], [0 sub 1], 0, false ]
+    if [at lt 0 or at ge all[i].count] [ at = all[i].count sub 1 ]
+    all[i].at = at
+    freshen i
+    all[i].changed = false
+    = i
+]
+
+fn put_setting [ptr text.Text t, str name, int v] int [
+    text.add t, name
+    text.put t, 32
+    text.add_int t, v
+    = text.put t, 10
+]
+fn as_int [bool on] int [
+    if [on] [ = 1 ]
+    = 0
+]
+fn write_own [] bool [
+    ptr text.Text t = text.new []
+    text.add t, 'stub 1\n'
+    put_setting t, 'look', look
+    put_setting t, 'pencil', pencil
+    put_setting t, 'letters', letters
+    put_setting t, 'size', size
+    put_setting t, 'fade', [as_int fade]
+    put_setting t, 'spell', [as_int spell]
+    put_setting t, 'lang', lang
+    put_setting t, 'start', [as_int start]
+    put_setting t, 'updates', [as_int updates]
+    put_setting t, 'behind', behind
+    put_setting t, 'met', [as_int met]
+    put_setting t, 'width', win_w
+    put_setting t, 'height', win_h
+    put_setting t, 'big', [as_int win_big]
+    text.add t, 'folder '
+    text.add t, folder
+    text.put t, 10
+    int i = 1
+    int n = str.len known
+    while [i lt n] [
+        int end = text.find known, '\n', i
+        text.add t, 'known '
+        text.add_part t, known, i, end
+        text.put t, 10
+        i = end add 1
+    ]
+    i = 0
+    while [i lt day_count] [
+        text.add t, 'day '
+        put_number t, days[i].day
+        text.add_int t, days[i].words
+        text.put t, 10
+        i = i add 1
+    ]
+    i = 0
+    while [i lt count] [
+        text.add t, 'note '
+        text.add t, all[i].id
+        text.put t, 10
+        i = i add 1
+    ]
+    if [count gt 0] [
+        text.add t, 'on '
+        text.add t, all[cur].id
+        text.put t, 10
+    ]
+    str out = text.take t
+    text.free t
+    bool ok = write_whole [text.temp [path.join place, 'stub.conf']], out
+    sys.free out
+    = ok
+]
+fn between [int v, int a, int b] int [
+    if [v lt a] [ = a ]
+    if [v gt b] [ = b ]
+    = v
+]
+fn read_own [] int [
+    str file = text.temp [path.join place, 'stub.conf']
+    if [not fs.exists file] [ = 0 ]
+    str s = fs.read_text file
+    if [not s] [ = 0 ]
+    str on = null
+    int i = 0
+    int n = str.len s
+    while [i lt n] [
+        int end = text.find s, '\n', i
+        if [end lt 0] [ end = n ]
+        int space = text.find s, ' ', i
+        if [space gt i and space lt end] [
+            str name = text.part s, i, space
+            str word = text.part s, [space add 1], end
+            int v = text.int_at word, 0
+            if [str.eq name, 'look'] [ look = between v, 0, 2 ]
+            if [str.eq name, 'pencil'] [ pencil = between v, 0, 5 ]
+            if [str.eq name, 'letters'] [ letters = between v, 0, 2 ]
+            if [str.eq name, 'size'] [ size = between v, 0, 2 ]
+            if [str.eq name, 'fade'] [ fade = v eq 1 ]
+            if [str.eq name, 'spell'] [ spell = v eq 1 ]
+            if [str.eq name, 'lang'] [ lang = between v, 0, 2 ]
+            if [str.eq name, 'start'] [ start = v eq 1 ]
+            if [str.eq name, 'updates'] [ updates = v eq 1 ]
+            if [str.eq name, 'behind'] [ behind = between v, 0, 2 ]
+            if [str.eq name, 'met'] [ met = v eq 1 ]
+            if [str.eq name, 'width'] [ win_w = between v, 360, 8000 ]
+            if [str.eq name, 'height'] [ win_h = between v, 420, 8000 ]
+            if [str.eq name, 'big'] [ win_big = v eq 1 ]
+            if [str.eq name, 'folder'] [ folder = text.own word ]
+            if [str.eq name, 'known'] [ add_known word ]
+            if [str.eq name, 'day'] [
+                int day = v
+                add_words day, [text.int_at word, [text.number_end add 1]]
+            ]
+            if [str.eq name, 'note'] [ if [[by_id word] lt 0] [ read_note word ] ]
+            if [str.eq name, 'on'] [ on = word ]
+        ]
+        i = end add 1
+    ]
+    if [on] [
+        int k = by_id on
+        cur = 0
+        if [k ge 0] [ cur = k ]
+    ]
+    sys.free s
+    = 1
+]
+pub fn add_known [str word] int [
+    str a = str.concat known, word
+    known = str.concat a, '\n'
+    sys.free a
+    own_changed = true
+    = 0
+]
+pub fn forget_known [] int [
+    known = '\n'
+    own_changed = true
+    = 0
+]
+fn make_place [str dir] int [
+    if [fs.exists dir] [ = 0 ]
+    str above = path.dirname dir
+    if [[str.len above] gt 1 and [str.len above] lt [str.len dir]] [ make_place above ]
+    sys.free above
+    # Only the person can look into it.
+    = mkdir dir, 448
+]
+
+# Reads everything from this folder. False when there was nothing yet.
+pub fn load [str dir] bool [
+    place = dir
+    make_place dir
+    read_own []
+    # Notes that the list does not know, after something went wrong.
+    str names = fs.list dir
+    if [names] [
+        int i = 0
+        int n = str.len names
+        while [i lt n] [
+            int end = text.find names, '\n', i
+            if [end lt 0] [ end = n ]
+            str name = text.part names, i, end
+            if [text.ends name, '.note'] [
+                str id = text.part name, 0, [[str.len name] sub 5]
+                if [[by_id id] lt 0] [ read_note id ]
+            ]
+            i = end add 1
+        ]
+        sys.free names
+    ]
+    int now = text.now []
+    int i = count sub 1
+    while [i ge 0] [
+        if [all[i].gone ne 0 and now sub all[i].gone gt kept_days mul 86400] [ remove i ]
+        i = i sub 1
+    ]
+    if [cur ge count] [ cur = 0 ]
+    own_changed = false
+    = count gt 0
+]
+pub fn unsaved [] bool [
+    if [own_changed] [ = true ]
+    int i = 0
+    while [i lt count] [
+        if [all[i].changed] [ = true ]
+        i = i add 1
+    ]
+    = false
+]
+pub fn save [] bool [
+    fine = true
+    int i = 0
+    while [i lt count] [
+        if [all[i].changed] [
+            if [write_note i] [ all[i].changed = false ] else [ fine = false ]
+        ]
+        i = i add 1
+    ]
+    if [own_changed] [
+        if [write_own []] [ own_changed = false ] else [ fine = false ]
+    ]
+    = fine
+]

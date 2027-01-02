@@ -1,0 +1,1034 @@
+# Writing: what every key does to the note, and what is kept of it.
+use 'rve' only [stage_clipboard, stage_set_clipboard]
+use './text.zn' as text
+use './kit.zn' as kit
+use './doc.zn' as doc
+use './mark.zn' as mark
+use './notes.zn' as notes
+use './page.zn' as page
+use './toast.zn' as toast
+use './words.zn' as say
+
+pub int words = 0
+int last_push = 0
+# The pencil leans a little with every letter, from one side to the other.
+pub float lean = 0.0
+pub int lean_until = 0
+int side = 1
+pub int blink_from = 0
+# When something changed that has to be saved, and when it was checked last.
+pub int save_at = 0
+pub int spell_at = 0
+# Goes up when the note on the page is another one or changed.
+pub int turns = 1
+
+pub fn stir [] int [
+    blink_from = kit.now
+    page.caret_on = true
+    kit.dirty = true
+    = 0
+]
+pub fn changed [] int [
+    if [save_at eq 0] [ save_at = kit.now add 300 ] else [ save_at = kit.now add 300 ]
+    spell_at = kit.now add 350
+    turns = turns add 1
+    kit.dirty = true
+    = 0
+]
+pub fn stubs [] int [ = [notes.written []] div 1000 ]
+fn wear [int n] int [
+    int before = stubs []
+    notes.add_words [text.day_of [text.now []]], n
+    if [[stubs []] gt before] [ toast.tell [say.w_fresh []] ]
+    = 0
+]
+
+# Keep what the page is now. Typing makes one step a second or a word, and
+# everything else makes its own.
+pub fn keep [bool typed] int [
+    int n = notes.cur
+    page.here = doc.cp
+    doc.settle []
+    str s = doc.write []
+    if [str.eq s, notes.all[n].now] [
+        sys.free s
+        = 0
+    ]
+    notes.go_on n
+    int count = doc.words []
+    int t = text.now []
+    if [typed and kit.now sub last_push lt 900 and [notes.last_typed n] and count eq words] [ notes.change_step n, s, t, doc.cp, doc.cb ]
+    else [
+        notes.add_step n, s, t, doc.cp, doc.cb, typed
+        last_push = kit.now
+    ]
+    sys.free s
+    if [typed and count gt words] [
+        int more = count sub words
+        if [more gt 3] [ more = 3 ]
+        wear more
+    ]
+    words = count
+    = changed []
+]
+# Puts the text of the note on the page.
+pub fn show [str s] int [
+    doc.read s
+    page.here = 0
+    page.hover_link = 0
+    page.wrong_count = 0
+    page.half_i = -1
+    page.goal = -1.0
+    page.grid_at = -1
+    page.lay_out []
+    kit.dirty = true
+    turns = turns add 1
+    = 0
+]
+pub fn caret_of_step [int i] int [
+    int n = notes.cur
+    if [notes.all[n].steps[i].cp lt 0] [ = doc.put_caret [doc.count sub 1], 1000000000 ]
+    = doc.put_caret notes.all[n].steps[i].cp, notes.all[n].steps[i].cb
+]
+pub fn show_current [] int [
+    show notes.all[notes.cur].now
+    caret_of_step notes.all[notes.cur].at
+    words = doc.words []
+    last_push = 0
+    = 0
+]
+pub fn undo [int by] int [
+    int to = notes.all[notes.cur].at add by
+    if [to lt 0 or to ge notes.all[notes.cur].count] [ = 0 ]
+    notes.go_to notes.cur, to
+    show_current []
+    page.reveal_caret []
+    = changed []
+]
+pub fn rest [] int [
+    if [page.writing] [ kit.dirty = true ]
+    page.writing = false
+    = 0
+]
+pub fn write_mode [] int [
+    page.here = doc.cp
+    page.writing = true
+    side = 0 sub side
+    lean = side mul 2.4
+    lean_until = kit.now add 160
+    page.goal = -1.0
+    stir []
+    = page.reveal_caret []
+]
+
+# ---- Kinds of lines -------------------------------------------------------
+
+pub fn turn [int kind] int [
+    if [doc.list[doc.cp].kind eq doc.cell] [ = 0 ]
+    if [kind eq doc.hr] [
+        int i = doc.cp
+        # Words that are there stay, under the line.
+        if [doc.list[i].n gt 0] [ doc.insert_para i, doc.hr ]
+        else [
+            doc.set_kind i, doc.hr
+            doc.insert_para [i add 1], doc.p
+        ]
+        doc.put_caret [i add 1], 0
+        = keep false
+    ]
+    doc.order []
+    int i = doc.from_p
+    int z = doc.to_p
+    while [i le z] [
+        int was = doc.list[i].kind
+        if [was ne doc.cell and was ne doc.hr] [
+            doc.set_kind i, kind
+            if [kind eq doc.pre] [
+                int k = 0
+                while [k lt doc.list[i].n] [
+                    doc.list[i].data[k] = doc.list[i].data[k] band 255
+                    k = k add 1
+                ]
+            ]
+        ]
+        i = i add 1
+    ]
+    = keep false
+]
+fn before [] str [ = doc.words_of doc.cp, 0, doc.cb ]
+fn cut_before [] int [
+    doc.cut doc.cp, 0, doc.cb
+    = doc.put_caret doc.cp, 0
+]
+# Is it nothing, or one short word? More than that is text, not a language.
+fn is_language [str s] bool [
+    int n = str.len s
+    int i = 0
+    while [i lt n] [
+        int c = text.byte s, i
+        if [c lt 33 or c eq 96] [ = false ]
+        i = i add 1
+    ]
+    = n le 24
+]
+# 1. or 1) begins a list, and any other number one that goes on from there.
+fn number_of_short [str s] int [
+    int n = str.len s
+    if [n lt 2 or n gt 4 or [text.byte s, 0] eq 48] [ = 0 ]
+    int last = text.byte s, [n sub 1]
+    if [last ne 46 and last ne 41] [ = 0 ]
+    int v = text.int_at s, 0
+    if [text.number_end ne n sub 1 or v lt 1] [ = 0 ]
+    = v
+]
+fn kind_of_short [str s] int [
+    if [str.eq s, '#'] [ = doc.h1 ]
+    if [str.eq s, '##'] [ = doc.h2 ]
+    if [str.eq s, '###'] [ = doc.h3 ]
+    if [str.eq s, '-' or str.eq s, '*'] [ = doc.ul ]
+    if [[number_of_short s] gt 0] [ = doc.ol ]
+    if [str.eq s, '[]' or str.eq s, '[ ]'] [ = doc.todo ]
+    if [str.eq s, '>'] [ = doc.quote ]
+    = -1
+]
+# The style of the next letter, when it is not the one of the letter before it.
+int next_i = -1
+int next_b = 0
+int next_look = 0
+fn look_here [] int [
+    int look = doc.look_at doc.cp, doc.cb
+    if [next_i eq doc.cp and next_b eq doc.cb] [ = [[look bor doc.styles] bxor doc.styles] bor next_look ]
+    = look
+]
+fn look_next [int look] int [
+    next_i = doc.cp
+    next_b = doc.cb
+    next_look = look band doc.styles
+    = 0
+]
+# Puts a letter or more where the caret is.
+# A line across the page holds no words. What is written on it goes below.
+fn off_line [] int [
+    if [doc.list[doc.cp].kind ne doc.hr] [ = 0 ]
+    int i = doc.cp add 1
+    bool room = i lt doc.count
+    if [room] [ room = doc.list[i].kind eq doc.p and doc.list[i].n eq 0 ]
+    if [not room] [ doc.insert_para i, doc.p ]
+    = doc.put_caret i, 0
+]
+fn insert [str s, bool styled] int [
+    doc.delete_selected []
+    off_line []
+    int look = 0
+    if [styled and doc.list[doc.cp].kind ne doc.pre] [ look = look_here [] ]
+    next_i = -1
+    int n = doc.put doc.cp, doc.cb, s, look
+    = doc.put_caret doc.cp, [doc.cb add n]
+]
+# An address that was just typed becomes a link when a space follows it.
+fn link_typed [] int [
+    int i = doc.cp
+    int to = doc.cb sub 1
+    if [doc.list[i].kind eq doc.pre or to lt 5 or in_code []] [ = 0 ]
+    int from = to
+    while [from gt 0 and not text.is_space [doc.byte i, [from sub 1]]] [ from = from sub 1 ]
+    if [to gt from and text.has '.,;:!?', [text.part [doc.words_of i, [to sub 1], to], 0, 1]] [ to = to sub 1 ]
+    str word = doc.words_of i, from, to
+    str low = text.small word
+    if [not str.starts low, 'http://' and not str.starts low, 'https://' and not str.starts low, 'www.'] [ = 0 ]
+    if [[doc.list[i].data[from] shr doc.link_shift] ne 0] [ = 0 ]
+    str url = mark.good_url word
+    if [url] [ doc.set_link i, from, to, [doc.link_of url] ]
+    = 0
+]
+fn is_letter [int c] bool [ = [c ge 48 and c le 57] or [c ge 65 and c le 90] or [c ge 97 and c le 122] ]
+# Where the marks begin that end at `to`, or -1. They stand alone and before a
+# word, so 2 * 3 * 4 stays what it is.
+fn begins [int i, int to, int c, int n] int [
+    int k = to sub n sub 1
+    while [k ge 0] [
+        bool here = [doc.byte i, k] eq c and [doc.byte i, [k add n sub 1]] eq c
+        if [here] [ here = [doc.byte i, [k sub 1]] ne c and [doc.byte i, [k add n]] ne c ]
+        if [here] [
+            if [text.is_space [doc.byte i, [k add n]]] [ = -1 ]
+            if [is_letter [doc.byte i, [k sub 1]]] [ = -1 ]
+            = k
+        ]
+        k = k sub 1
+    ]
+    = -1
+]
+# [words](address) becomes a link with its last letter.
+fn link_closed [] int [
+    int i = doc.cp
+    int end = doc.cb sub 1
+    int from = end
+    while [from gt 0 and [doc.byte i, [from sub 1]] ne 40] [ from = from sub 1 ]
+    if [from lt 4 or from eq end] [ = 0 ]
+    if [[doc.byte i, [from sub 2]] ne 93] [ = 0 ]
+    int open = from sub 3
+    while [open ge 0 and [doc.byte i, open] ne 91] [ open = open sub 1 ]
+    if [open lt 0 or open eq from sub 3] [ = 0 ]
+    str url = mark.good_url [doc.words_of i, from, end]
+    if [not url] [ = 0 ]
+    url = text.own url
+    doc.cut i, [from sub 2], [end add 1]
+    doc.cut i, open, [open add 1]
+    doc.set_link i, open, [from sub 3], [doc.link_of url]
+    sys.free url
+    doc.put_caret i, [from sub 3]
+    = keep false
+]
+# Is the caret in code, or after a ` that will make some? The last letter does
+# not count.
+fn in_code [] bool [
+    int i = doc.cp
+    int k = doc.cb sub 2
+    if [k lt 0] [ = false ]
+    if [[doc.list[i].data[k] band doc.code] ne 0] [ = true ]
+    if [[doc.byte i, [k add 1]] eq 96] [ = false ]
+    bool open = false
+    while [k ge 0 and [doc.byte i, k] ne 10] [
+        if [[doc.byte i, k] eq 96 and [doc.list[i].data[k] band doc.code] eq 0] [ open = not open ]
+        k = k sub 1
+    ]
+    = open
+]
+# **bold**, *italic*, ~~crossed out~~, ==marked== and `code` turn into what they mean
+# with their last letter. Undo brings the marks back.
+fn marks_closed [int c] int [
+    int i = doc.cp
+    if [doc.list[i].kind eq doc.pre or in_code []] [ = 0 ]
+    if [c eq 41] [ = link_closed [] ]
+    int to = doc.cb
+    int n = 2
+    int style = 0
+    if [c eq 42] [ style = doc.bold ]
+    if [c eq 126] [ style = doc.strike ]
+    if [c eq 61] [ style = doc.mark ]
+    if [c eq 96] [ style = doc.code ]
+    if [style eq 0] [ = 0 ]
+    if [[doc.byte i, [to sub 2]] ne c] [
+        if [c ne 42 and c ne 96] [ = 0 ]
+        n = 1
+        if [c eq 42] [ style = doc.italic ]
+    ] else [ if [c eq 96] [ = 0 ] ]
+    int end = to sub n
+    int last = doc.byte i, [end sub 1]
+    if [end lt 2 or last eq c or text.is_space last] [ = 0 ]
+    int from = begins i, end, c, n
+    if [from lt 0] [ = 0 ]
+    int before = doc.look_at i, from
+    if [from eq 0] [ before = 0 ]
+    doc.cut i, end, to
+    doc.cut i, from, [from add n]
+    end = end sub n
+    int k = from
+    while [k lt end] [
+        doc.list[i].data[k] = doc.list[i].data[k] bor style
+        k = k add 1
+    ]
+    doc.stale i
+    doc.put_caret i, end
+    look_next before
+    = keep false
+]
+pub fn typed [str s] int [
+    if [[str.len s] eq 0] [ = 0 ]
+    insert s, true
+    if [str.eq s, ' ' and doc.list[doc.cp].kind ne doc.cell] [
+        str b = before []
+        int kind = kind_of_short [text.part b, 0, [[str.len b] sub 1]]
+        if [kind ge 0 and doc.list[doc.cp].kind ne doc.pre] [
+            int v = 0
+            if [kind eq doc.ol] [ v = number_of_short [text.part b, 0, [[str.len b] sub 1]] ]
+            cut_before []
+            if [v gt 1] [
+                doc.set_kind doc.cp, kind
+                doc.list[doc.cp].info = doc.link_of [text.number v]
+            ]
+            turn kind
+            = write_mode []
+        ]
+        link_typed []
+    ]
+    keep true
+    if [[str.len s] eq 1] [ marks_closed [text.byte s, 0] ]
+    write_mode []
+    = draw_slash []
+]
+
+# ---- The menu under / -----------------------------------------------------
+
+pub bool slash = false
+pub int slash_pick = 0
+pub int slash_count = 0
+pub ptr int slash_kinds = null
+pub int slash_since = 0
+pub int slash_i = 0
+pub int slash_date = 100
+pub fn slash_word [int k] str [
+    = match k [
+        is 0 [ say.w_b_h2 [] ]
+        is 1 [ say.w_b_h3 [] ]
+        is 2 [ say.w_b_todo [] ]
+        is 3 [ say.w_b_ul [] ]
+        is 4 [ say.w_b_ol [] ]
+        is 5 [ say.w_b_quote [] ]
+        is 6 [ say.w_b_table [] ]
+        is 7 [ say.w_b_pre [] ]
+        is 8 [ say.w_b_hr [] ]
+        else [ say.w_b_date [] ]
+    ]
+]
+fn slash_name [int k] str [
+    = match k [
+        is 0 [ 'h2' ]
+        is 1 [ 'h3' ]
+        is 2 [ 'todo' ]
+        is 3 [ 'ul' ]
+        is 4 [ 'ol' ]
+        is 5 [ 'quote' ]
+        is 6 [ 'table' ]
+        is 7 [ 'pre' ]
+        is 8 [ 'hr' ]
+        else [ 'date' ]
+    ]
+]
+pub fn close_slash [] int [
+    if [slash] [ kit.dirty = true ]
+    slash = false
+    slash_pick = 0
+    = 0
+]
+pub fn draw_slash [] int [
+    if [not slash_kinds] [ slash_kinds = sys.alloc 16 ]
+    if [doc.selected [] or doc.list[doc.cp].kind eq doc.cell or doc.cb eq 0] [ = close_slash [] ]
+    str b = before []
+    if [[text.byte b, 0] ne 47 or [text.find b, ' ', 0] ge 0 or [text.find b, '\n', 0] ge 0] [ = close_slash [] ]
+    str q = text.small [text.part b, 1, [str.len b]]
+    bool every = [str.len q] eq 0
+    slash_count = 0
+    int k = 0
+    while [k lt 10] [
+        if [every or text.has [text.small [slash_word k]], q or text.has [slash_name k], q] [
+            slash_kinds[slash_count] = k
+            slash_count = slash_count add 1
+        ]
+        k = k add 1
+    ]
+    if [slash_count eq 0] [ = close_slash [] ]
+    if [slash_pick ge slash_count] [ slash_pick = slash_count sub 1 ]
+    if [not slash] [
+        slash_since = kit.now
+        slash_i = doc.cp
+    ]
+    slash = true
+    kit.dirty = true
+    = 0
+]
+pub fn pick_slash [int n] int [
+    int k = slash_kinds[n]
+    cut_before []
+    close_slash []
+    if [k eq 6] [ = put_table [] ]
+    if [k eq 9] [
+        text.open_date [text.now []]
+        insert [text.join [say.date_long text.week, text.month, text.day], ' '], false
+        = keep false
+    ]
+    = turn [match k [
+        is 0 [ doc.h2 ]
+        is 1 [ doc.h3 ]
+        is 2 [ doc.todo ]
+        is 3 [ doc.ul ]
+        is 4 [ doc.ol ]
+        is 5 [ doc.quote ]
+        is 7 [ doc.pre ]
+        else [ doc.hr ]
+    ]]
+]
+
+# ---- Tables ---------------------------------------------------------------
+
+pub int widest = 8
+fn put_table [] int [
+    int i = doc.cp
+    int kind = doc.list[i].kind
+    if [doc.is_list kind] [ doc.set_kind i, doc.p ]
+    int at = i
+    if [doc.list[i].n gt 0] [ at = i add 1 ] else [ doc.remove_paras i, 1 ]
+    int k = 0
+    while [k lt 9] [
+        int first = 0
+        if [k mod 3 eq 0] [ first = 1 ]
+        if [k eq 0] [ first = 2 ]
+        doc.insert_cell [at add k], first
+        k = k add 1
+    ]
+    if [at add 9 eq doc.count] [ doc.insert_para [at add 9], doc.p ]
+    doc.put_caret at, 0
+    = keep false
+]
+# 0 adds a row under the caret, 1 takes the row, 2 adds a column, 3 takes the
+# column, 4 takes the table.
+pub fn change_table [int k] int [
+    int i = doc.cp
+    if [doc.list[i].kind ne doc.cell] [ = 0 ]
+    int s = doc.table_start i
+    int end = doc.table_end i
+    int c = doc.columns i
+    int rows = [end sub s] div c
+    int row = [i sub s] div c
+    int col = [i sub s] mod c
+    if [k eq 0] [
+        int at = s add [[row add 1] mul c]
+        int j = 0
+        while [j lt c] [
+            int first = 0
+            if [j eq 0] [ first = 1 ]
+            doc.insert_cell [at add j], first
+            j = j add 1
+        ]
+        doc.put_caret [at add col], 0
+    ]
+    if [k eq 2] [
+        if [c ge widest] [ = 0 ]
+        int r = rows sub 1
+        while [r ge 0] [
+            doc.insert_cell [s add [r mul c] add col add 1], 0
+            r = r sub 1
+        ]
+        doc.put_caret [s add [row mul [c add 1]] add col add 1], 0
+    ]
+    if [k eq 1 and rows gt 1] [
+        doc.remove_paras [s add [row mul c]], c
+        doc.list[s].first = 2
+        if [row eq rows sub 1] [ row = row sub 1 ]
+        doc.put_caret [s add [row mul c] add col], 1000000000
+        int j = 0
+        while [j lt c] [
+            doc.stale [s add j]
+            j = j add 1
+        ]
+    ]
+    else [
+        if [k eq 3 and c gt 1] [
+            int r = rows sub 1
+            while [r ge 0] [
+                int at = s add [r mul c] add col
+                int first = doc.list[at].first
+                doc.remove_paras at, 1
+                if [first ne 0] [ doc.list[at].first = first ]
+                r = r sub 1
+            ]
+            if [col eq c sub 1] [ col = col sub 1 ]
+            doc.put_caret [s add [row mul [c sub 1]] add col], 1000000000
+        ]
+        else [
+            if [k eq 1 or k ge 3] [
+                doc.remove_paras s, [end sub s]
+                if [doc.count eq 0] [ doc.insert_para 0, doc.p ]
+                int to = s
+                if [to ge doc.count] [ to = doc.count sub 1 ]
+                doc.put_caret to, 0
+                int before_ = notes.all[notes.cur].count
+                keep false
+                if [k eq 4 and notes.all[notes.cur].count ne before_] [ toast.offer [say.w_removed []], [say.w_undo []], toast.take_back, 0, null ]
+                stir []
+                = page.reveal_caret []
+            ]
+        ]
+    ]
+    keep false
+    stir []
+    = page.reveal_caret []
+]
+fn table_key [int code, bool shift] bool [
+    int i = doc.cp
+    int s = doc.table_start i
+    int end = doc.table_end i
+    int c = doc.columns i
+    if [code eq 9] [
+        if [shift] [
+            if [i gt s] [ doc.put_caret [i sub 1], 1000000000 ]
+            = true
+        ]
+        if [i add 1 lt end] [ doc.put_caret [i add 1], 1000000000 ]
+        else [
+            change_table 0
+            doc.put_caret end, 0
+        ]
+        = true
+    ]
+    if [code eq 13 and not shift] [
+        if [i add c lt end] [
+            doc.put_caret [i add c], 1000000000
+            = true
+        ]
+        bool line = false
+        if [end lt doc.count] [ line = doc.list[end].kind eq doc.p and doc.list[end].n eq 0 ]
+        if [not line] [ doc.insert_para end, doc.p ]
+        doc.put_caret end, 0
+        keep false
+        = true
+    ]
+    if [doc.selected []] [ = false ]
+    if [code eq 8 and doc.cb eq 0] [ = true ]
+    if [code eq 127 and doc.cb eq doc.list[i].n] [ = true ]
+    = false
+]
+
+# ---- Keys -----------------------------------------------------------------
+
+fn new_line [bool soft] int [
+    doc.delete_selected []
+    if [doc.list[doc.cp].kind eq doc.hr] [
+        doc.insert_para [doc.cp add 1], doc.p
+        doc.put_caret [doc.cp add 1], 0
+        = keep false
+    ]
+    int i = doc.cp
+    int kind = doc.list[i].kind
+    str b = before []
+    if [soft or kind eq doc.cell] [
+        insert '\n', false
+        = keep true
+    ]
+    if [kind eq doc.p and str.eq b, '---'] [
+        cut_before []
+        = turn doc.hr
+    ]
+    if [kind eq doc.p and str.starts b, '```' and [is_language [text.part b, 3, [str.len b]]]] [
+        str name = text.trim [text.part b, 3, [str.len b]]
+        int info = 0
+        if [[str.len name] gt 0] [ info = doc.link_of name ]
+        cut_before []
+        doc.set_kind doc.cp, doc.pre
+        doc.list[doc.cp].info = info
+        = turn doc.pre
+    ]
+    if [kind eq doc.pre] [
+        # An empty line at the end leaves the code.
+        if [doc.cb eq doc.list[i].n and doc.cb gt 0 and [doc.byte i, [doc.cb sub 1]] eq 10] [
+            int n = doc.cb
+            while [n gt 0 and [doc.byte i, [n sub 1]] eq 10] [ n = n sub 1 ]
+            doc.cut i, n, doc.list[i].n
+            doc.insert_para [i add 1], doc.p
+            doc.put_caret [i add 1], 0
+            = keep false
+        ]
+        insert '\n', false
+        = keep false
+    ]
+    bool end = doc.cb eq doc.list[i].n
+    if [kind eq doc.quote] [
+        if [end] [
+            doc.insert_para [i add 1], doc.p
+            doc.put_caret [i add 1], 0
+        ] else [ insert '\n', false ]
+        = keep false
+    ]
+    if [doc.is_list kind and doc.list[i].n eq 0] [
+        if [doc.step_in -1] [ = keep false ]
+        = turn doc.p
+    ]
+    if [doc.is_head kind] [
+        if [end] [ kind = doc.p ]
+        else [
+            if [doc.cb eq 0] [
+                doc.insert_para i, doc.p
+                doc.put_caret [i add 1], 0
+                = keep false
+            ]
+        ]
+    ]
+    int to = doc.split i, doc.cb, kind
+    doc.put_caret to, 0
+    = keep true
+]
+fn delete_back [bool word] int [
+    if [doc.delete_selected []] [ = keep true ]
+    int i = doc.cp
+    int kind = doc.list[i].kind
+    if [doc.cb gt 0] [
+        int to = doc.cb
+        page.lay_out []
+        page.side_step -1, word
+        doc.cut i, doc.cb, to
+        doc.put_caret i, doc.cb
+        = keep true
+    ]
+    if [kind eq doc.hr] [
+        doc.set_kind i, doc.p
+        = keep false
+    ]
+    if [kind ne doc.p] [
+        if [i eq 0 and kind eq doc.h1] [ = 0 ]
+        if [doc.is_list kind] [ if [doc.step_in -1] [ = keep false ] ]
+        = turn doc.p
+    ]
+    if [i eq 0] [ = 0 ]
+    int was = doc.list[i sub 1].kind
+    if [was eq doc.hr] [
+        doc.remove_paras [i sub 1], 1
+        doc.put_caret [i sub 1], 0
+        = keep true
+    ]
+    if [was eq doc.cell] [
+        if [doc.list[i].n eq 0 and i add 1 lt doc.count] [ doc.remove_paras i, 1 ]
+        doc.put_caret [i sub 1], 1000000000
+        = keep true
+    ]
+    int n = doc.list[i sub 1].n
+    doc.take_over [i sub 1], i
+    doc.remove_paras i, 1
+    doc.put_caret [i sub 1], n
+    = keep true
+]
+fn delete_on [bool word] int [
+    if [doc.delete_selected []] [ = keep true ]
+    int i = doc.cp
+    if [doc.cb lt doc.list[i].n] [
+        int from = doc.cb
+        page.lay_out []
+        page.side_step 1, word
+        int to = doc.cb
+        doc.cut i, from, to
+        doc.put_caret i, from
+        = keep true
+    ]
+    if [i add 1 ge doc.count] [ = 0 ]
+    if [doc.list[i].kind eq doc.hr] [
+        doc.remove_paras i, 1
+        doc.put_caret i, 0
+        = keep true
+    ]
+    int next = doc.list[i add 1].kind
+    if [next eq doc.cell] [
+        if [doc.list[i].n eq 0] [
+            doc.remove_paras i, 1
+            doc.put_caret i, 0
+            keep true
+        ]
+        = 0
+    ]
+    if [next ne doc.hr] [ doc.take_over i, [i add 1] ]
+    int at = doc.cb
+    doc.remove_paras [i add 1], 1
+    doc.put_caret i, at
+    = keep true
+]
+pub fn to_word [bool on, int style] int [
+    if [not doc.selected []] [ = 0 ]
+    doc.set_style style, on
+    = keep false
+]
+pub fn toggle [int style] int [
+    if [doc.list[doc.cp].kind eq doc.pre] [ = 0 ]
+    if [not doc.selected []] [
+        # Nothing is selected, so it is for what comes next.
+        stir []
+        = look_next [[look_here []] bxor style]
+    ]
+    = to_word [not [doc.all_in style]], style
+]
+fn moved [bool shift] int [
+    if [not shift] [
+        doc.ap = doc.cp
+        doc.ab = doc.cb
+    ]
+    page.here = doc.cp
+    stir []
+    draw_slash_again []
+    = page.reveal_caret []
+]
+fn draw_slash_again [] int [
+    if [slash] [ draw_slash [] ]
+    = 0
+]
+pub int page_rows = 12
+# A key while the page is written on. True when it meant something here.
+pub fn key [int code, bool ctrl, bool shift, bool alt] bool [
+    if [slash] [
+        if [code eq 1073741905] [
+            slash_pick = [slash_pick add 1] mod slash_count
+            kit.dirty = true
+            = true
+        ]
+        if [code eq 1073741906] [
+            slash_pick = [slash_pick add slash_count sub 1] mod slash_count
+            kit.dirty = true
+            = true
+        ]
+        if [code eq 13 or code eq 9 or code eq 1073741912] [
+            pick_slash slash_pick
+            stir []
+            page.reveal_caret []
+            = true
+        ]
+        if [code eq 27] [
+            close_slash []
+            = true
+        ]
+    ]
+    if [code eq 1073741912] [ code = 13 ]
+    int kind = doc.list[doc.cp].kind
+    if [kind eq doc.cell] [
+        if [table_key code, shift] [
+            page.lay_out []
+            = [moved false] eq 0 or true
+        ]
+    ]
+    if [code eq 13 and ctrl and kind eq doc.todo] [
+        doc.list[doc.cp].done = not doc.list[doc.cp].done
+        keep false
+        = [stir []] eq 0 or true
+    ]
+    if [code eq 13] [
+        new_line shift
+        = [write_mode []] eq 0 or true
+    ]
+    if [code eq 8] [
+        delete_back ctrl
+        write_mode []
+        draw_slash_again []
+        = true
+    ]
+    if [code eq 127] [
+        delete_on ctrl
+        = [write_mode []] eq 0 or true
+    ]
+    if [code eq 9] [
+        doc.order []
+        if [doc.is_list doc.list[doc.from_p].kind or doc.is_list doc.list[doc.to_p].kind] [
+            int by = 1
+            if [shift] [ by = -1 ]
+            if [doc.step_in by] [ keep false ]
+            = [write_mode []] eq 0 or true
+        ]
+        if [shift] [ = true ]
+        insert '\t', true
+        keep true
+        = [write_mode []] eq 0 or true
+    ]
+    if [alt and [code eq 1073741906 or code eq 1073741905]] [
+        int by = 1
+        if [code eq 1073741906] [ by = -1 ]
+        if [doc.move_lines by] [ keep false ]
+        = [write_mode []] eq 0 or true
+    ]
+    page.lay_out []
+    int way = 0
+    if [code eq 1073741904] [ way = -1 ]
+    if [code eq 1073741903] [ way = 1 ]
+    if [way ne 0] [
+        page.goal = -1.0
+        if [doc.selected [] and not shift] [
+            doc.order []
+            if [way lt 0] [ doc.put_caret doc.from_p, doc.from_b ] else [ doc.put_caret doc.to_p, doc.to_b ]
+        ] else [ page.side_step way, [ctrl or alt] ]
+        moved shift
+        = true
+    ]
+    if [code eq 1073741906] [ way = -1 ]
+    if [code eq 1073741905] [ way = 1 ]
+    if [way ne 0] [
+        page.row_step way
+        moved shift
+        = true
+    ]
+    if [code eq 1073741899 or code eq 1073741902] [
+        way = 1
+        if [code eq 1073741899] [ way = -1 ]
+        int n = page_rows
+        while [n gt 0] [
+            if [not [page.row_step way]] [ n = 1 ]
+            n = n sub 1
+        ]
+        moved shift
+        = true
+    ]
+    if [code eq 1073741898] [
+        page.goal = -1.0
+        if [ctrl] [ doc.cp = 0 ]
+        doc.cb = 0
+        if [not ctrl] [ doc.cb = page.row_edge -1 ]
+        moved shift
+        = true
+    ]
+    if [code eq 1073741901] [
+        page.goal = -1.0
+        if [ctrl] [
+            doc.cp = doc.count sub 1
+            doc.cb = doc.list[doc.cp].n
+        ] else [ doc.cb = page.row_edge 1 ]
+        moved shift
+        = true
+    ]
+    = false
+]
+pub fn select_all [] int [
+    doc.ap = 0
+    doc.ab = 0
+    doc.cp = doc.count sub 1
+    doc.cb = doc.list[doc.cp].n
+    = stir []
+]
+
+# ---- The clipboard --------------------------------------------------------
+
+str copied_words = null
+str copied_form = null
+pub fn copy [] bool [
+    if [not doc.selected []] [ = false ]
+    str s = doc.plain true
+    stage_set_clipboard s
+    if [copied_words] [
+        sys.free copied_words
+        sys.free copied_form
+    ]
+    copied_words = s
+    copied_form = doc.write_selected []
+    = true
+]
+pub fn cut [] int [
+    if [not copy []] [ = 0 ]
+    doc.delete_selected []
+    keep false
+    stir []
+    = page.reveal_caret []
+]
+# Puts a whole note, or a part of one, where the caret is.
+fn put_form [str form] int [
+    doc.delete_selected []
+    off_line []
+    int i = doc.cp
+    int at = i add 1
+    if [doc.list[i].kind eq doc.cell] [ at = doc.table_end i ]
+    int n = doc.read_at at, form
+    if [n eq 0] [ = 0 ]
+    if [n eq 1 and doc.list[at].kind ne doc.hr and doc.list[at].kind ne doc.cell] [
+        if [doc.list[i].kind eq doc.p and doc.list[i].n eq 0] [
+            doc.remove_paras i, 1
+            = doc.put_caret i, 1000000000
+        ]
+        int m = doc.put_from i, doc.cb, at
+        doc.remove_paras at, 1
+        = doc.put_caret i, [doc.cb add m]
+    ]
+    if [doc.list[i].kind ne doc.hr and doc.list[i].kind ne doc.cell and not doc.is_list doc.list[i].kind and doc.list[i].n eq 0] [
+        doc.remove_paras i, 1
+        at = at sub 1
+    ]
+    if [at add n eq doc.count and doc.list[at add n sub 1].kind ge doc.hr] [
+        doc.insert_para doc.count, doc.p
+        n = n add 1
+    ]
+    = doc.put_caret [at add n sub 1], 1000000000
+]
+pub fn paste [bool plain] int [
+    str s = stage_clipboard []
+    if [not s] [ = 0 ]
+    if [[str.len s] eq 0] [ = 0 ]
+    int kind = doc.list[doc.cp].kind
+    if [not plain and kind ne doc.pre and kind ne doc.cell and copied_words] [
+        if [str.eq s, copied_words] [
+            put_form copied_form
+            keep false
+            stir []
+            = page.reveal_caret []
+        ]
+    ]
+    str one = text.trim s
+    str low = text.small one
+    bool address = str.starts low, 'http://' or str.starts low, 'https://' or str.starts low, 'www.'
+    str url = null
+    if [address and not plain and kind ne doc.pre and [doc.link_at doc.cp, doc.cb] eq 0] [ url = mark.good_url one ]
+    if [url] [
+        if [doc.selected [] and doc.ap eq doc.cp] [
+            doc.order []
+            doc.set_link doc.cp, doc.from_b, doc.to_b, [doc.link_of url]
+            doc.put_caret doc.to_p, doc.to_b
+        ] else [
+            doc.delete_selected []
+            off_line []
+            int from = doc.cb
+            int n = doc.put doc.cp, from, one, 0
+            doc.set_link doc.cp, from, [from add n], [doc.link_of url]
+            doc.put_caret doc.cp, [from add n]
+        ]
+        keep false
+        stir []
+        = page.reveal_caret []
+    ]
+    bool rows = [text.find s, '\n', 0] ge 0
+    if [kind eq doc.cell] [
+        ptr text.Text t = text.new []
+        int i = 0
+        bool gap = false
+        int n = str.len one
+        while [i lt n] [
+            int c = text.byte one, i
+            if [c eq 10 or c eq 13] [ gap = true ]
+            else [
+                if [gap] [ text.put t, 32 ]
+                gap = false
+                text.put t, c
+            ]
+            i = i add 1
+        ]
+        str flat = text.take t
+        text.free t
+        insert flat, true
+        sys.free flat
+    ]
+    else [
+        if [kind eq doc.pre or not rows] [ insert s, true ]
+        else [
+            # Rows copied from a spreadsheet become a table.
+            str form = null
+            if [plain] [ form = mark.from_text s ]
+            if [not form] [ form = mark.from_sheet s ]
+            if [not form] [ form = mark.from_markdown s ]
+            put_form form
+            sys.free form
+        ]
+    ]
+    keep false
+    stir []
+    = page.reveal_caret []
+]
+
+# ---- Links ----------------------------------------------------------------
+
+pub fn link_range [int i, int from, int to, str url] int [
+    doc.set_link i, from, to, [doc.link_of url]
+    = keep false
+]
+pub fn unlink [int i, int at] int [
+    if [[doc.link_at i, at] eq 0] [ = 0 ]
+    int to = doc.link_to
+    doc.set_link i, doc.link_from, to, 0
+    doc.put_caret i, to
+    = keep false
+]
+
+# ---- Letters that are not finished yet ------------------------------------
+
+pub fn half [str s] int [
+    if [page.half_i ge 0] [
+        doc.cut page.half_i, page.half_from, page.half_to
+        doc.put_caret page.half_i, page.half_from
+    ] else [ if [[str.len s] gt 0] [ doc.delete_selected [] ] ]
+    page.half_i = -1
+    if [[str.len s] gt 0] [
+        off_line []
+        page.half_i = doc.cp
+        page.half_from = doc.cb
+        int n = doc.put doc.cp, doc.cb, s, 0
+        page.half_to = doc.cb add n
+        doc.put_caret doc.cp, page.half_to
+    ]
+    = write_mode []
+]

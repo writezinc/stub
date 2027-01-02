@@ -1,0 +1,210 @@
+# The Windows side of src/run.zn: the same names, on Windows. build.ps1 puts
+# this file in its place. What needs the Windows API is in compat.c.
+use './text.zn' as text
+
+extern fn close [int fd] int
+extern fn read [int fd, ptr int to, int n] int
+extern fn write [int fd, ptr int from, int n] int
+extern fn getenv [str name] str
+extern fn stub_home [] str
+extern fn stub_appdata [] str
+extern fn stub_myself [] str
+extern fn stub_is_folder [str path] int
+extern fn stub_size_of [str path] int
+extern fn stub_lock [str path] int
+extern fn stub_has [str program] int
+extern fn stub_spawn [ptr str words, int want_in, int want_out, int alone, ptr int pipes] int
+extern fn stub_ended [int pid, int wait, ptr int code] int
+extern fn stub_kill [int pid] int
+extern fn stub_ready [int fd, int ms] int
+
+pub fn env [str name] str [
+    str s = getenv name
+    if [s] [ if [[str.len s] gt 0] [ = s ] ]
+    # Where Linux keeps data, Windows has AppData.
+    if [str.eq name, 'XDG_DATA_HOME'] [ = stub_appdata [] ]
+    = null
+]
+# Windows programs get their letters put together without being told.
+pub fn know_letters [] int [ = 0 ]
+pub fn home [] str [
+    str s = stub_home []
+    if [s] [ = s ]
+    = '.'
+]
+pub fn is_absolute [str path] bool [
+    if [[text.byte path, 0] eq 47 or [text.byte path, 0] eq 92] [ = true ]
+    = [str.len path] ge 2 and [text.byte path, 1] eq 58
+]
+# The caller frees it.
+pub fn real_path [str path] str [ = text.own path ]
+# A new file takes the rights of its folder.
+pub fn same_rights [str old, str new] int [ = 0 ]
+pub fn is_folder [str path] bool [ = [stub_is_folder path] ne 0 ]
+pub fn size_of [str path] int [ = stub_size_of path ]
+# Where this program itself is. The caller frees it.
+pub fn myself [] str [ = stub_myself [] ]
+pub fn may_run [str path] int [ = 0 ]
+
+# ---- Starting -------------------------------------------------------------
+
+ptr str args = null
+int arg_count = 0
+pub fn begin [str program] int [
+    if [not args] [ args = sys.alloc 40 ]
+    args[0] = program
+    args[1] = null
+    arg_count = 1
+    = 0
+]
+pub fn arg [str s] int [
+    if [arg_count ge 38] [ = 0 ]
+    args[arg_count] = s
+    arg_count = arg_count add 1
+    args[arg_count] = null
+    = 0
+]
+pub fn has [str program] bool [
+    # Updates check their download with this, and replace files the Unix way.
+    # On Windows new versions are fetched from the releases page instead.
+    if [str.eq program, 'sha256sum'] [ = false ]
+    = [stub_has program] ne 0
+]
+pub int input = -1
+pub int output = -1
+ptr int ends = null
+# Starts it with a pipe in, a pipe out, or both.
+pub fn start [bool in, bool out] int [
+    if [not ends] [ ends = sys.alloc 4 ]
+    int pid = stub_spawn args, [in as int], [out as int], 0, ends
+    input = ends[0]
+    output = ends[1]
+    = pid
+]
+pub fn shut [int fd] int [
+    if [fd ge 0] [ close fd ]
+    = 0
+]
+pub int code = 0
+ptr int status = null
+# Has it ended? Then `code` is what it said, 0 when all went well.
+pub fn ended [int pid, bool wait] bool [
+    if [not status] [ status = sys.alloc 2 ]
+    if [[stub_ended pid, [wait as int], status] eq 0] [ = false ]
+    code = status[0]
+    = true
+]
+pub fn stop [int pid] int [
+    if [pid le 0] [ = 0 ]
+    stub_kill pid
+    = [ended pid, true] as int
+]
+pub fn ready [int fd, int ms] bool [ = [stub_ready fd, ms] ne 0 ]
+pub fn send [int fd, str s] bool [
+    int n = str.len s
+    int done = 0
+    while [done lt n] [
+        int k = write fd, [text.further [s as ptr int], done], [n sub done]
+        if [k le 0] [ = false ]
+        done = done add k
+    ]
+    = true
+]
+ptr int chunk = null
+# What comes out now, up to 4096 bytes, added to t. Less than 1 at the end.
+pub fn take [int fd, ptr text.Text t] int [
+    if [not chunk] [ chunk = sys.alloc 1025 ]
+    int k = read fd, chunk, 4096
+    if [k gt 0] [ text.add_part t, [chunk as str], 0, k ]
+    = k
+]
+# All bytes of a file, or null when it cannot be read or is huge.
+pub fn read_file [str path] ptr text.Text [
+    int n = size_of path
+    if [n lt 0 or n gt 50000000 or [is_folder path]] [ = null ]
+    ptr text.Text t = text.new []
+    if [n gt 0] [
+        str s = fs.read_text path
+        if [not s] [
+            text.free t
+            = null
+        ]
+        # Not `add`, which stops at a zero byte.
+        text.add_part t, s, 0, n
+        sys.free s
+    ]
+    = t
+]
+# Runs it to its end and gives back what it said, or null after this long.
+pub fn answer [int patience] str [
+    int pid = start false, true
+    if [pid lt 0] [
+        code = 127
+        = null
+    ]
+    int fd = output
+    ptr text.Text t = text.new []
+    bool late = false
+    while [not late] [
+        if [not [ready fd, patience]] [ late = true ]
+        else [ if [[take fd, t] le 0] [ break ] ]
+    ]
+    close fd
+    if [late] [
+        stop pid
+        code = 124
+    ] else [ ended pid, true ]
+    str s = text.take t
+    text.free t
+    if [late] [
+        sys.free s
+        = null
+    ]
+    = s
+]
+# Starts this program again, which goes on when this one has ended.
+pub fn become [str file] int [
+    if [not ends] [ ends = sys.alloc 4 ]
+    begin file
+    = stub_spawn args, 0, 0, 1, ends
+]
+
+# Starting when the person signs in.
+pub fn autostart [bool on] int [
+    str key = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'
+    str me = null
+    if [on] [
+        me = myself []
+        if [not me] [ = 0 ]
+        begin 'reg'
+        arg 'add'
+        arg key
+        arg '/v'
+        arg 'Stub'
+        arg '/d'
+        arg [text.join [text.join '"', me], '"']
+        arg '/f'
+    ] else [
+        begin 'reg'
+        arg 'delete'
+        arg key
+        arg '/v'
+        arg 'Stub'
+        arg '/f'
+    ]
+    str said = answer 10000
+    if [said] [ sys.free said ]
+    if [me] [ sys.free me ]
+    = 0
+]
+
+# ---- One at a time --------------------------------------------------------
+
+# True when no other Stub uses this folder.
+pub fn lock [str file] bool [ = [stub_lock file] ne 0 ]
+
+# ---- Windows that can be seen through -------------------------------------
+
+# Windows always mixes its windows, so corners can be round.
+pub fn mixes [] bool [ = true ]
+pub fn see_through [] int [ = 0 ]

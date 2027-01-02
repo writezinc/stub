@@ -1,0 +1,6 @@
+en Choose pictures, files and folders in the file window of your desktop
+en Settings without scrolling, and a window with round corners
+mn Зураг, файл, хавтсаа компьютерийнхээ файлын цонхоор сонгоно
+mn Тохиргоо нэг цонхонд багтана, цонхны булан дугуй боллоо
+ja 画像、ファイル、フォルダをパソコンのファイル画面で選べます
+ja 設定が1画面に収まり、ウィンドウの角が丸くなりました

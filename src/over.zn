@@ -1,0 +1,429 @@
+# What floats over the text: buttons for selected words, a link, a table, the
+# menu under / and the right spellings of a word.
+use 'rve' only [stage_w, stage_h, paint_round, text_measure, paint_layer, paint_layer_end, cursor_arrow, cursor_text]
+use './text.zn' as text
+use './kit.zn' as kit
+use './doc.zn' as doc
+use './mark.zn' as mark
+use './notes.zn' as notes
+use './page.zn' as page
+use './edit.zn' as edit
+use './bar.zn' as bar
+use './field.zn' as field
+use './spell.zn' as spell
+use './art.zn' as art
+use './words.zn' as say
+use './ids.zn' as ids
+
+# The mouse still selects.
+pub bool pressing = false
+# Escape hides the buttons until something else is selected.
+pub bool hushed = false
+int bubble_since = 0
+int grid_since = 0
+int grid_table = -1
+
+# 0 none, 1 shows a link, 2 asks for an address.
+pub int link = 0
+int link_since = 0
+pub int link_i = 0
+pub int link_from = 0
+pub int link_to = 0
+pub bool link_new = false
+pub bool link_bad = false
+pub ptr field.Field address = null
+
+float at_x = 0.0
+float at_y = 0.0
+fn float_at [float w, bool under] int [
+    at_x = kit.high 8.0, [kit.low [[stage_w []] sub w sub 8.0], [page.box_x add [page.box_w div 2.0] sub [w div 2.0]]]
+    if [page.box_y gt 116.0 and not under] [ at_y = page.box_y sub 56.0 ]
+    else [ at_y = page.box_y add page.box_h add 8.0 ]
+    = 0
+]
+fn button [int what, int k, float x, float y, str drawing, float size, bool on, bool off, str name] int [
+    int ink = kit.mix kit.tx, kit.mu, [kit.over [what mul 4096 add k], [kit.hot what, k and not off]]
+    float lit = kit.go [what mul 4096 add k], 0.0, 160, kit.ease
+    lit = kit.over [what mul 4096 add k], [kit.hot what, k and not off]
+    if [on] [
+        paint_round x, y, 40.0, 40.0, 10.0, kit.ac, 255
+        ink = kit.on_ac
+    ] else [ if [lit gt 0.0] [ paint_round x, y, 40.0, 40.0, 10.0, kit.s2, [kit.light lit] ] ]
+    int alpha = 255
+    if [off] [ alpha = 89 ]
+    kit.icon drawing, [x add 20.0], [y add 20.0], size, ink, alpha
+    if [not off] [
+        kit.zone what, k, x, y, 40.0, 40.0, 10.0
+        kit.tip what, k, name
+    ]
+    = 0
+]
+
+# ---- Selected words -------------------------------------------------------
+
+fn style_icon [int k] str [
+    = match k [
+        is 0 [ art.bold_icon ]
+        is 1 [ art.italic_icon ]
+        is 2 [ art.strike_icon ]
+        is 3 [ art.mark_icon ]
+        is 4 [ art.code_icon ]
+        is 5 [ art.link_icon ]
+        is 6 [ art.heading_icon ]
+        else [ art.todo_icon ]
+    ]
+]
+fn style_name [int k] str [
+    = match k [
+        is 0 [ text.join [say.w_bold []], ' (Ctrl B)' ]
+        is 1 [ text.join [say.w_italic []], ' (Ctrl I)' ]
+        is 2 [ say.w_strike [] ]
+        is 3 [ say.w_mark [] ]
+        is 4 [ text.join [say.w_b_pre []], ' (Ctrl E)' ]
+        is 5 [ text.join [say.w_link []], ' (Ctrl L)' ]
+        is 6 [ say.w_heading [] ]
+        else [ say.w_b_todo [] ]
+    ]
+]
+fn style_on [int k] bool [
+    int kind = doc.list[doc.cp].kind
+    = match k [
+        is 0 [ doc.all_in doc.bold ]
+        is 1 [ doc.all_in doc.italic ]
+        is 2 [ doc.all_in doc.strike ]
+        is 3 [ doc.all_in doc.mark ]
+        is 4 [ doc.all_in doc.code ]
+        is 5 [ [doc.link_at doc.cp, doc.cb] ne 0 ]
+        is 6 [ kind eq doc.h2 ]
+        else [ kind eq doc.todo ]
+    ]
+]
+fn has_words [] bool [
+    doc.order []
+    int i = doc.from_p
+    int z = doc.to_p
+    while [i le z] [
+        doc.part i
+        int k = doc.part_from
+        while [k lt doc.part_to] [
+            if [not text.is_space [doc.byte i, k]] [ = true ]
+            k = k add 1
+        ]
+        i = i add 1
+    ]
+    = false
+]
+pub fn bubble_shown [] bool [ = doc.selected [] and not page.past and not pressing and not hushed and link eq 0 and page.active and has_words [] ]
+fn paint_bubble [] int [
+    if [not bubble_shown []] [
+        bubble_since = 0
+        = 0
+    ]
+    if [not page.box_selected []] [ = 0 ]
+    if [bubble_since eq 0] [ bubble_since = kit.now ]
+    int n = 8
+    if [doc.list[doc.cp].kind eq doc.cell] [ n = 6 ]
+    float w = n mul 42.0 sub 2.0 add 8.0
+    float_at w, false
+    float x = at_x
+    float y = at_y
+    kit.zone_plain ids.panel, 2, x, y, w, 48.0, cursor_arrow
+    kit.sheet bubble_since, x, y, w, 48.0, 8.0, false
+    int k = 0
+    while [k lt n] [
+        button ids.bubble, k, [x add 4.0 add [k mul 42.0]], [y add 4.0], [style_icon k], 18.0, [style_on k], false, [style_name k]
+        k = k add 1
+    ]
+    = kit.drop []
+]
+
+# ---- Links ----------------------------------------------------------------
+
+pub fn close_link [] int [
+    if [link ne 0] [ kit.dirty = true ]
+    link = 0
+    page.keep_selected = false
+    page.active = true
+    = 0
+]
+pub fn show_link [int i, int at] int [
+    if [[doc.link_at i, at] eq 0] [ = 0 ]
+    link = 1
+    link_since = kit.now
+    link_i = i
+    link_from = doc.link_from
+    link_to = doc.link_to
+    link_new = false
+    kit.dirty = true
+    = 0
+]
+# Asks for an address: of the link the caret touches, or for what is selected.
+pub fn ask_link [] int [
+    if [not address] [ address = field.make 2000 ]
+    if [doc.list[doc.cp].kind eq doc.pre] [ = 0 ]
+    int which = doc.link_at doc.cp, doc.cb
+    if [which ne 0] [
+        link_i = doc.cp
+        link_from = doc.link_from
+        link_to = doc.link_to
+        link_new = false
+        str url = doc.url which
+        if [str.starts url, 'mailto:'] [ url = text.part url, 7, [str.len url] ]
+        field.set address, url
+    ] else [
+        if [not doc.selected []] [ = 0 ]
+        doc.order []
+        link_i = doc.from_p
+        link_from = doc.from_b
+        link_to = doc.to_b
+        if [doc.to_p ne doc.from_p] [ link_to = doc.list[link_i].n ]
+        link_new = true
+        field.set address, ''
+    ]
+    link = 2
+    link_since = kit.now
+    link_bad = false
+    page.keep_selected = true
+    page.active = false
+    field.select_all address
+    kit.focus ids.link_input, 0, false
+    = 0
+]
+fn paint_link [] int [
+    if [link eq 0] [ = 0 ]
+    if [link_i ge doc.count] [ = close_link [] ]
+    if [not page.box_of link_i, link_from, link_to] [ = 0 ]
+    if [link eq 1] [
+        str url = mark.short_url [doc.url [doc.list[link_i].data[link_from] shr doc.link_shift]]
+        float tw = kit.low [text_measure url, 14.0, 500], 260.0
+        float where = tw add 24.0 add 26.0
+        float w = where add 84.0 add 8.0
+        float_at w, false
+        float x = at_x
+        float y = at_y
+        kit.zone_plain ids.panel, 3, x, y, w, 48.0, cursor_arrow
+        kit.sheet link_since, x, y, w, 48.0, 8.0, false
+        float lit = kit.over 6301, [kit.hot ids.link_go, 0]
+        if [lit gt 0.0] [ paint_round [x add 4.0], [y add 4.0], where, 40.0, 10.0, kit.s2, [kit.light lit] ]
+        kit.words_fit [x add 16.0], [y add 24.0], url, 14.0, 500, kit.tx, 255, [tw add 0.5]
+        kit.icon art.open_icon, [x add 16.0 add tw add 18.0], [y add 24.0], 16.0, kit.mu, 255
+        kit.zone ids.link_go, 0, [x add 4.0], [y add 4.0], where, 40.0, 10.0
+        kit.tip ids.link_go, 0, [say.w_open_link []]
+        button ids.link_do, 0, [x add 6.0 add where], [y add 4.0], art.change_icon, 17.0, false, false, [say.w_change []]
+        button ids.link_do, 1, [x add 48.0 add where], [y add 4.0], art.unlink_icon, 17.0, false, false, [say.w_unlink []]
+        = kit.drop []
+    ]
+    float iw = kit.low 300.0, [[stage_w []] sub 80.0]
+    float w = iw add 50.0
+    float_at w, false
+    float x = at_x
+    float y = at_y
+    kit.zone_plain ids.panel, 3, x, y, w, 48.0, cursor_arrow
+    kit.sheet link_since, x, y, w, 48.0, 8.0, false
+    paint_round [x add 4.0], [y add 4.0], iw, 40.0, 10.0, kit.s2, 255
+    int color = kit.tx
+    if [link_bad] [ color = kit.bad ]
+    kit.zone_field ids.link_input, 0, [x add 4.0], [y add 4.0], iw, 40.0, 10.0, cursor_text
+    field.paint address, [x add 16.0], [y add 24.0], [iw sub 24.0], 14.0, [say.w_link_to []], color, [kit.focused ids.link_input, 0]
+    button ids.link_do, 2, [x add 6.0 add iw], [y add 4.0], art.check_icon, 18.0, false, false, [say.w_done []]
+    = kit.drop []
+]
+
+# ---- Tables ---------------------------------------------------------------
+
+pub fn grid_icon [int k] str [
+    = match k [
+        is 0 [ art.row_add_icon ]
+        is 1 [ art.row_cut_icon ]
+        is 2 [ art.col_add_icon ]
+        is 3 [ art.col_cut_icon ]
+        else [ art.trash_icon ]
+    ]
+]
+pub fn grid_name [int k] str [
+    = match k [
+        is 0 [ say.w_row_add [] ]
+        is 1 [ say.w_row_cut [] ]
+        is 2 [ say.w_col_add [] ]
+        is 3 [ say.w_col_cut [] ]
+        else [ say.w_table_cut [] ]
+    ]
+]
+pub fn mark_table [] int [
+    int at = -1
+    if [doc.count gt 0 and not page.past] [ if [doc.list[doc.cp].kind eq doc.cell] [ at = doc.table_start doc.cp ] ]
+    page.grid_at = at
+    = 0
+]
+fn paint_grid [] int [
+    int at = page.grid_at
+    if [at lt 0 or doc.selected [] or link ne 0 or page.past] [
+        grid_table = -1
+        = 0
+    ]
+    if [grid_table lt 0] [ grid_since = kit.now ]
+    grid_table = at
+    float to = 1.0
+    if [page.writing] [ to = 0.0 ]
+    float a = kit.go 6401, to, 300, kit.ease
+    if [a le 0.0] [ = 0 ]
+    int last = [doc.table_end at] sub 1
+    page.box_x = page.left sub 3.0
+    page.box_w = page.wide add 6.0
+    page.box_y = doc.list[at].y sub page.top sub 3.0
+    page.box_h = doc.list[last].y add doc.list[last].h add 3.0 sub page.top sub page.box_y
+    float w = 216.0
+    float_at w, true
+    float x = at_x
+    float y = at_y
+    bool lifted = false
+    if [a lt 1.0] [ lifted = paint_layer [x sub 44.0], [y sub 32.0], [w add 88.0], 140.0 ]
+    else [ kit.zone_plain ids.panel, 4, x, y, w, 48.0, cursor_arrow ]
+    if [not lifted] [ kit.sheet grid_since, x, y, w, 48.0, -8.0, true ] else [ kit.sheet 0, x, y, w, 48.0, -8.0, true ]
+    int k = 0
+    while [k lt 5] [
+        bool off = k eq 2 and [doc.columns at] ge edit.widest
+        button ids.grid, k, [x add 4.0 add [k mul 42.0]], [y add 4.0], [grid_icon k], 18.0, false, off, [grid_name k]
+        k = k add 1
+    ]
+    if [lifted] [ = paint_layer_end 1.0, 0.0, 0.0, 0.0, 0.0, [kit.light a] ]
+    = kit.drop []
+]
+
+# ---- The menu under / -----------------------------------------------------
+
+fn slash_icon [int k] str [
+    = match k [
+        is 0 [ art.heading_icon ]
+        is 1 [ art.small_icon ]
+        is 2 [ art.todo_icon ]
+        is 3 [ art.list_icon ]
+        is 4 [ art.numbers_icon ]
+        is 5 [ art.quote_icon ]
+        is 6 [ art.table_icon ]
+        is 7 [ art.code_icon ]
+        is 8 [ art.dots_icon ]
+        else [ art.calendar_icon ]
+    ]
+]
+float slash_scroll = 0.0
+int slash_seen = -1
+float slash_x = 0.0
+float slash_y = 0.0
+float slash_top = 0.0
+bool slash_under = true
+int slash_opened = 0
+pub fn wheel_slash [float by] bool [
+    if [not edit.slash or kit.hot_what ne ids.slash] [ = false ]
+    slash_scroll = slash_scroll add by
+    kit.dirty = true
+    = true
+]
+fn paint_slash [] int [
+    if [not edit.slash] [
+        slash_opened = 0
+        = 0
+    ]
+    int i = doc.cp
+    float h = kit.low 336.0, [edit.slash_count mul 40.0 add 12.0]
+    float y = doc.list[i].y sub page.top
+    float b = y add doc.list[i].h
+    if [slash_opened ne edit.slash_since] [
+        slash_opened = edit.slash_since
+        slash_under = [stage_h []] sub b sub 100.0 gt 260.0
+        slash_scroll = 0.0
+        slash_seen = -1
+    ]
+    float x = kit.low doc.list[i].x, [[stage_w []] sub 248.0]
+    if [slash_under] [ y = b add 6.0 ] else [ y = kit.high 64.0, [y sub h sub 6.0] ]
+    if [slash_seen ne edit.slash_pick] [
+        slash_seen = edit.slash_pick
+        float at = 6.0 add [edit.slash_pick mul 40.0]
+        if [at lt slash_scroll] [ slash_scroll = at sub 6.0 ]
+        if [at add 46.0 gt slash_scroll add h] [ slash_scroll = at add 46.0 sub h ]
+    ]
+    slash_scroll = kit.between slash_scroll, 0.0, [12.0 add [edit.slash_count mul 40.0] sub h]
+    kit.zone_plain ids.panel, 5, x, y, 232.0, h, cursor_arrow
+    kit.sheet edit.slash_since, x, y, 232.0, h, -8.0, true
+    kit.clip x, [y add 2.0], 232.0, [h sub 4.0]
+    int k = 0
+    while [k lt edit.slash_count] [
+        int kind = edit.slash_kinds[k]
+        float at = y add 6.0 add [k mul 40.0] sub slash_scroll
+        if [k eq edit.slash_pick or kit.hot ids.slash, k] [ paint_round [x add 6.0], at, 220.0, 40.0, 9.0, kit.s2, 255 ]
+        kit.icon [slash_icon kind], [x add 25.0], [at add 20.0], 18.0, kit.mu, 255
+        kit.words_fit [x add 45.0], [at add 20.0], [edit.slash_word kind], 14.0, 500, kit.tx, 255, 170.0
+        kit.zone_in ids.slash, k, [x add 6.0], at, 220.0, 40.0, 9.0
+        k = k add 1
+    ]
+    kit.unclip []
+    = kit.drop []
+]
+
+# ---- Spelling -------------------------------------------------------------
+
+pub int fix = -1
+int fix_since = 0
+pub int fix_pick = 0
+pub int fix_count = 0
+pub fn close_fix [] int [
+    if [fix ge 0] [ kit.dirty = true ]
+    fix = -1
+    = 0
+]
+pub fn open_fix [int k] int [
+    fix = k
+    fix_since = kit.now
+    fix_pick = 0
+    spell.ask [doc.words_of page.wrong[k].i, page.wrong[k].from, page.wrong[k].to]
+    fix_count = spell.better_count add 1
+    kit.dirty = true
+    = 0
+]
+# The wrong word at a place, or -1.
+pub fn wrong_at [int i, int b] int [
+    int k = 0
+    while [k lt page.wrong_count] [
+        if [page.wrong[k].i eq i and page.wrong[k].from le b and page.wrong[k].to ge b] [ = k ]
+        k = k add 1
+    ]
+    = -1
+]
+fn paint_fix [] int [
+    if [fix lt 0] [ = 0 ]
+    if [fix ge page.wrong_count] [ = close_fix [] ]
+    if [not page.box_of page.wrong[fix].i, page.wrong[fix].from, page.wrong[fix].to] [ = 0 ]
+    float h = fix_count mul 40.0 add 12.0
+    if [fix_count gt 1] [ h = h add 10.0 ]
+    float x = kit.high 8.0, [kit.low [page.box_x sub 16.0], [[stage_w []] sub 208.0]]
+    float y = page.box_y add page.box_h add 6.0
+    if [[stage_h []] sub page.box_y sub page.box_h le 220.0] [ y = page.box_y sub h sub 6.0 ]
+    kit.zone_plain ids.panel, 6, x, y, 200.0, h, cursor_arrow
+    kit.sheet fix_since, x, y, 200.0, h, -8.0, true
+    int k = 0
+    float at = y add 6.0
+    while [k lt fix_count] [
+        str s = say.w_leave []
+        if [k lt spell.better_count] [ s = spell.better k ]
+        else [ if [k gt 0] [ at = at add 10.0 ] ]
+        bar.menu_line ids.fix, k, [x add 6.0], at, 188.0, null, s, [k eq fix_pick]
+        at = at add 40.0
+        k = k add 1
+    ]
+    = kit.drop []
+]
+
+pub fn paint [] int [
+    paint_grid []
+    paint_bubble []
+    paint_link []
+    paint_slash []
+    = paint_fix []
+]
+# Everything small that is open goes.
+pub fn close_all [] int [
+    close_link []
+    close_fix []
+    edit.close_slash []
+    = bar.close []
+]

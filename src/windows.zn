@@ -1,0 +1,641 @@
+# What stands in the windows: the day, the settings, deleted notes, a new
+# version, the shortcuts and the first start.
+use 'rve' only [stage_w, stage_h, stage_ticks, paint_fill, paint_round, paint_ring, paint_layer, paint_layer_end, text_measure, text_numbers, cursor_arrow]
+use './text.zn' as text
+use './kit.zn' as kit
+use './frame.zn' as frame
+use './notes.zn' as notes
+use './page.zn' as page
+use './edit.zn' as edit
+use './ink.zn' as ink
+use './art.zn' as art
+use './behind.zn' as behind
+use './words.zn' as say
+use './ids.zn' as ids
+
+pub str version = '0.9'
+
+# ---- The day --------------------------------------------------------------
+
+pub int note_letters = 0
+fn day_body [float top] float [
+    float x = frame.x add 24.0
+    float w = frame.w sub 48.0
+    int now = text.now []
+    int today = text.day_of now
+    kit.line x, [top add 22.0], [text.commas [notes.words_on today]], null, 40.0, 700, -1.2, kit.tx, 255
+    top = top add 44.0
+    kit.words x, [top add 9.75], [say.w_wrote []], 13.0, 400, kit.mu, 255
+    top = top add 19.5 add 24.0
+    int most = 1
+    int i = 0
+    while [i lt 7] [
+        int n = notes.words_on [text.day_of [text.noon now, [6 sub i]]]
+        if [n gt most] [ most = n ]
+        i = i add 1
+    ]
+    i = 0
+    while [i lt 7] [
+        int t = text.noon now, [6 sub i]
+        int n = notes.words_on [text.day_of t]
+        text.open_date t
+        int weight = 400
+        int color = kit.mu
+        int k = 5
+        if [i eq 6] [
+            weight = 600
+            color = kit.tx
+            k = notes.pencil
+        ]
+        kit.words x, [top add 16.0], [say.day_short text.week], 13.0, weight, color, 255
+        float room = w sub 96.0
+        if [n gt 0] [
+            float long = kit.low [room mul n div most], [room sub 44.0]
+            # They grow when the window opens, one after another.
+            ink.pencil [x add 44.0], [top add 16.0], long, 0.0, k, color, 255
+        ] else [ paint_round [x add 44.0], [top add 14.5], 14.0, 3.0, 2.0, kit.s3, 255 ]
+        text_numbers true
+        kit.words_end [x add w], [top add 16.0], [text.commas n], 13.0, weight, color, 255
+        text_numbers false
+        top = top add 36.0
+        i = i add 1
+    ]
+    top = top sub 4.0 add 20.0
+    int stubs = edit.stubs []
+    if [stubs gt 0] [
+        int many = stubs
+        if [many gt 6] [ many = 6 ]
+        float at = 0.0
+        i = 0
+        while [i lt many] [
+            ink.pencil [x add at], [top add 10.5], 15.0, 0.0, notes.pencil, kit.tx, 255
+            at = at add 67.0
+            i = i add 1
+        ]
+        str s = say.w_stubs [text.commas stubs]
+        if [at add 6.0 add [text_measure s, 14.0, 600] gt w] [
+            at = -6.0
+            top = top add 27.0
+        ]
+        kit.words [x add at add 6.0], [top add 10.5], s, 14.0, 600, kit.tx, 255
+        top = top add 21.0 add 14.0
+    ]
+    int minutes = [edit.words add 115] div 230
+    if [minutes lt 1] [ minutes = 1 ]
+    str s = text.join [text.join [say.w_lasts []], ' '], [say.w_this_note [text.commas edit.words], [text.commas note_letters], [text.number minutes]]
+    top = top add [kit.block x, top, s, 13.0, 400, 19.5, w, kit.mu, 255]
+    = top add 24.0
+]
+
+# ---- Settings -------------------------------------------------------------
+
+# The groups of three. A choice is the group times 4 and which of them.
+fn three [float top, int group, str title, int chosen, str a, str b, str c] float [
+    top = frame.heading top, title
+    int k = 0
+    while [k lt 3] [
+        str s = a
+        if [k eq 1] [ s = b ]
+        if [k eq 2] [ s = c ]
+        str family = null
+        if [group eq 2] [ family = page.face k ]
+        frame.choice ids.choice, [group mul 4 add k], [frame.choice_x k], top, [frame.third []], 44.0, s, family, [k eq chosen]
+        k = k add 1
+    ]
+    = top add 66.0
+]
+fn languages [float top] float [ = three top, 0, [say.w_language []], notes.lang, 'English', 'Монгол', '日本語' ]
+# What stands at the right side of the settings, beside the parts.
+float rx = 0.0
+float rw = 0.0
+bool beside = false
+pub int part = 0
+fn label [float top, str s, float room] int [
+    kit.words_fit rx, [top add 24.0], s, 14.0, 500, kit.tx, 255, room
+    = 0
+]
+fn one_of [float top, int group, str title, int chosen, str a, str b, str c] float [
+    float bw = 264.0
+    if [not beside] [ bw = kit.low 252.0, [rw mul 0.66] ]
+    label top, title, [rw sub bw sub 12.0]
+    frame.bar ids.choice, [group mul 4], [rx add rw sub bw], [top add 6.0], bw, chosen, a, b, c
+    = top add 48.0
+]
+fn turn [float top, int k, str s, bool on] float [
+    label top, s, [rw sub 56.0]
+    float a = kit.over [7200 add k], on
+    float sx = rx add rw sub 40.0
+    paint_round sx, [top add 12.0], 40.0, 24.0, 12.0, [kit.mix kit.tx, kit.s3, a], 255
+    paint_round [sx add 3.0 add [16.0 mul a]], [top add 15.0], 18.0, 18.0, 9.0, [kit.mix kit.bg, 16777215, a], 255
+    kit.zone ids.turn, k, rx, top, rw, 48.0, 8.0
+    = top add 48.0
+]
+# What the button for updates says. app.zn sets it.
+pub str look_words = null
+fn part_name [int k] str [
+    = match k [
+        is 0 [ say.w_looks [] ]
+        is 1 [ say.w_writing [] ]
+        else [ 'Stub' ]
+    ]
+]
+fn look_part [float top] float [
+    kit.words rx, [top add 10.0], [say.w_pencils []], 14.0, 500, kit.tx, 255
+    top = [frame.cup_in rx, [top add 28.0], rw] add 12.0
+    top = one_of top, 1, [say.w_colors []], notes.look, [say.w_system []], [say.w_light []], [say.w_dark []]
+    top = top add 8.0
+    kit.words rx, [top add 10.0], [say.w_behind []], 14.0, 500, kit.tx, 255
+    top = top add 28.0
+    float cw = [rw sub 16.0] div 3.0
+    int k = 0
+    while [k lt 3] [
+        float cx = rx add [k mul [cw add 8.0]]
+        bool on = notes.behind eq k
+        bool lit = kit.hot ids.behind, k
+        int color = kit.mu
+        if [on or lit] [ color = kit.tx ]
+        str s = say.w_nothing_ []
+        if [k eq 1] [ s = say.w_mat [] ]
+        if [k eq 2] [ s = say.w_picture [] ]
+        paint_round cx, top, cw, 76.0, 10.0, kit.bg, 255
+        if [k eq 1] [ behind.small_mat [cx add 4.0], [top add 4.0], [cw sub 8.0], 68.0 ]
+        if [k eq 2] [
+            if [not [behind.small_picture [cx add 4.0], [top add 4.0], [cw sub 8.0], 68.0]] [ kit.icon art.picture_icon, [cx add [cw div 2.0]], [top add 38.0], 20.0, color, 255 ]
+        ]
+        float ring = kit.over [7250 add k], on
+        paint_ring cx, top, cw, 76.0, 10.0, 1.0, kit.s3, 255
+        if [ring gt 0.0] [ paint_ring cx, top, cw, 76.0, 10.0, 2.0, kit.tx, [kit.light ring] ]
+        int weight = 500
+        if [on] [ weight = 600 ]
+        float sw = kit.low [text_measure s, 13.0, weight], cw
+        kit.words_fit [cx add [[cw sub sw] div 2.0]], [top add 91.0], s, 13.0, weight, color, 255, [sw add 0.5]
+        kit.zone ids.behind, k, cx, top, cw, 76.0, 10.0
+        k = k add 1
+    ]
+    top = top add 112.0
+    # The words of the button are what one gets: the file window opens at once.
+    str s = say.w_choose_picture []
+    if [behind.has_picture []] [ s = say.w_other_picture [] ]
+    float bw = kit.button_w s, 13.0, 14.0
+    kit.button ids.behind, 3, [rx add rw sub bw], top, bw, 36.0, s, 13.0, 1
+    kit.words_fit rx, [top add 18.0], [say.w_drop_picture []], 13.0, 400, kit.mu, 255, [rw sub bw sub 12.0]
+    = top add 36.0
+]
+fn writing_part [float top] float [
+    top = one_of top, 2, [say.w_letters []], notes.letters, [say.w_sans []], [say.w_serif []], [say.w_mono []]
+    top = one_of top, 3, [say.w_size []], notes.size, [say.w_small []], [say.w_normal []], [say.w_large []]
+    top = turn top, 0, [say.w_fade []], notes.fade
+    = turn top, 1, [say.w_spell []], notes.spell
+]
+fn stub_part [float top] float [
+    top = one_of top, 0, [say.w_language []], notes.lang, 'English', 'Монгол', '日本語'
+    top = turn top, 2, [say.w_start []], notes.start
+    top = turn top, 3, [say.w_updates []], notes.updates
+    str s = say.w_look4 []
+    if [look_words] [ s = look_words ]
+    float bw = kit.button_w s, 13.0, 14.0
+    label top, [text.join 'Stub ', version], [rw sub bw sub 12.0]
+    kit.button ids.act, 0, [rx add rw sub bw], [top add 6.0], bw, 36.0, s, 13.0, 1
+    top = top add 48.0
+    s = say.w_reset []
+    int kind = 1
+    if [frame.is_sure ids.act, 1] [
+        s = say.w_sure_reset []
+        kind = 2
+    ]
+    bw = kit.button_w s, 13.0, 14.0
+    kit.words_fit rx, [top add 24.0], [say.w_reset_note []], 13.0, 400, kit.mu, 255, [rw sub bw sub 12.0]
+    kit.button ids.act, 1, [rx add rw sub bw], [top add 6.0], bw, 36.0, s, 13.0, kind
+    = top add 48.0
+]
+# The parts stand at the left, or in one bar where there is no room for that.
+fn settings_body [float top] float [
+    beside = frame.w ge 600.0
+    float x = frame.x add 24.0
+    rx = x
+    rw = frame.w sub 48.0
+    if [beside] [
+        int k = 0
+        while [k lt 3] [
+            float ny = top add [k mul 40.0]
+            float lit = kit.over [7270 add k], [k eq part or kit.hot ids.part, k]
+            if [lit gt 0.0] [ paint_round [x sub 12.0], ny, 156.0, 36.0, 9.0, kit.s2, [kit.light lit] ]
+            int color = kit.mu
+            int weight = 500
+            if [k eq part] [
+                color = kit.tx
+                weight = 600
+            ]
+            kit.words_fit x, [ny add 18.0], [part_name k], 14.0, weight, color, 255, 132.0
+            kit.zone_in ids.part, k, [x sub 12.0], ny, 156.0, 36.0, 9.0
+            k = k add 1
+        ]
+        rx = x add 172.0
+        rw = frame.w sub 220.0
+    ] else [
+        frame.bar ids.part, 0, x, top, rw, part, [part_name 0], [part_name 1], [part_name 2]
+        top = top add 52.0
+    ]
+    # The window is as high as its highest part, so it does not jump.
+    if [kit.dry] [ = [kit.high [look_part top], [kit.high [writing_part top], [stub_part top]]] add 24.0 ]
+    if [part eq 0] [ = look_part top ]
+    if [part eq 1] [ = writing_part [top sub 6.0] ]
+    = stub_part [top sub 6.0]
+]
+
+# ---- Deleted notes --------------------------------------------------------
+
+fn gone_after [int before] int [
+    # The next one, the last deleted first. Equal times go by their place.
+    int best = -1
+    int i = 0
+    while [i lt notes.count] [
+        int t = notes.all[i].gone
+        if [t ne 0] [
+            bool later = true
+            if [before ge 0] [ later = t lt notes.all[before].gone or [t eq notes.all[before].gone and i gt before] ]
+            if [later and best ge 0] [ later = t gt notes.all[best].gone ]
+            if [later] [ best = i ]
+        ]
+        i = i add 1
+    ]
+    = best
+]
+fn trash_body [float top] float [
+    float x = frame.x add 24.0
+    float w = frame.w sub 48.0
+    float right = x add w
+    int i = gone_after -1
+    if [i lt 0] [ = top add [kit.block_even x, top, [say.w_no_gone []], 15.0, 400, 22.5, w, kit.mu, 255] add 24.0 ]
+    kit.words x, [top add 9.75], [say.w_gone_rule []], 13.0, 400, kit.mu, 255
+    top = top add 19.5 add 14.0
+    int many = 0
+    while [i ge 0] [
+        str name = notes.all[i].name
+        if [notes.is_empty i] [ name = say.w_untitled [] ]
+        bool sure = frame.is_sure ids.forever, i
+        float at = right add 8.0 sub 40.0
+        if [sure] [
+            str s = say.w_sure_forever []
+            float bw = kit.button_w s, 13.0, 12.0
+            at = right sub bw
+            kit.button ids.forever, i, at, [top add 6.0], bw, 40.0, s, 13.0, 2
+        ] else [
+            kit.square ids.forever, i, at, [top add 6.0], art.trash_icon, 18.0, false
+            kit.tip ids.forever, i, [say.w_forever []]
+        ]
+        str bring = say.w_bring []
+        float bw = kit.button_w bring, 13.0, 12.0
+        at = at sub 8.0 sub bw
+        kit.button ids.bring, i, at, [top add 8.0], bw, 36.0, bring, 13.0, 1
+        kit.words_fit x, [top add 16.25], name, 15.0, 500, kit.tx, 255, [at sub 8.0 sub x]
+        int days = notes.kept_days sub [[[text.now []] sub notes.all[i].gone] div 86400]
+        if [days lt 1] [ days = 1 ]
+        kit.words_fit x, [top add 37.25], [say.w_days_left [text.commas days]], 13.0, 400, kit.mu, 255, [at sub 8.0 sub x]
+        top = top add 56.0
+        many = many add 1
+        i = gone_after i
+    ]
+    top = top sub 4.0 add 16.0
+    if [many gt 1] [
+        str s = say.w_all_forever []
+        int kind = 1
+        if [frame.is_sure ids.forever, -1] [
+            s = say.w_sure_forever []
+            kind = 2
+        ]
+        kit.button ids.forever, -1, x, top, [kit.button_w s, 13.0, 12.0], 36.0, s, 13.0, kind
+        top = top add 36.0
+    ]
+    = top add 24.0
+]
+
+# ---- A new version --------------------------------------------------------
+
+# 0 nothing, 1 there is one, 2 it comes, 3 it stopped, 4 it is here.
+pub int update_is = 0
+pub str update_name = ''
+pub float update_got = 0.0
+pub int update_mb = 0
+# What is new, a line for each, or the lines for this version.
+pub str update_news = null
+pub fn update_words [] str [
+    if [update_is eq 2] [ = say.w_loaded [text.commas [[update_got mul update_mb add 0.5] as int]], [text.commas update_mb] ]
+    = say.w_upd_ready update_name
+]
+ptr float zig = null
+fn update_body [float top] float [
+    float x = frame.x add 24.0
+    float w = frame.w sub 48.0
+    if [update_is le 1] [
+        str news = update_news
+        if [news] [
+            int i = 0
+            while [i lt str.len news] [
+                str s = text.trim [text.line_words news, i]
+                i = text.next_line
+                if [[str.len s] gt 0] [ top = news_line x, top, w, s ]
+            ]
+        ]
+        top = top sub 6.0 add 24.0
+        frame.foot top, ids.update, [say.w_later []], 0, [say.w_update []], 1
+        = top add 60.0
+    ]
+    top = top add 8.0
+    float way = kit.go 7300, [update_got mul [w sub 91.0]], 120, kit.linear
+    # The pencil draws how far it is.
+    if [not zig] [
+        zig = sys.alloc 1000
+        zig[0] = 2.0
+        zig[1] = 22.0
+        int k = 1
+        while [k le 78] [
+            float up = 1.6 add [[k mul 37 mod 11] div 4.5]
+            if [k mod 2 eq 0] [ up = 0.0 sub up ]
+            int j = 1
+            while [j le 4] [
+                float t = j div 4.0
+                int at = [[k sub 1] mul 4 add j] mul 2
+                zig[at] = 2.0 add [[k sub 1] mul 5.0] add [5.0 mul t]
+                zig[at add 1] = 22.0 add [2.0 mul t mul [1.0 sub t] mul up]
+                j = j add 1
+            ]
+            k = k add 1
+        ]
+    ]
+    frame.cut x, top, [way add 2.0], 44.0
+    ink.path_line zig, 313, x, top, 1.8, kit.tx, 255
+    kit.unclip []
+    frame.cut_all []
+    ink.pencil [x add way], [top add 22.0], 46.0, 0.0, notes.pencil, kit.tx, 255
+    top = top add 52.0
+    str note = update_words []
+    if [update_is eq 3] [ note = say.w_upd_stop [] ]
+    if [update_is eq 4] [ note = say.w_upd_done [] ]
+    text_numbers true
+    top = top add [kit.high 20.0, [kit.block x, top, note, 13.0, 400, 19.5, w, kit.mu, 255]]
+    text_numbers false
+    if [update_is ne 2] [
+        top = top add 20.0
+        str main = say.w_restart []
+        int does = 2
+        if [update_is eq 3] [
+            main = say.w_try_again []
+            does = 1
+        ]
+        frame.foot top, ids.update, [say.w_later []], 0, main, does
+        top = top add 36.0
+    ]
+    = top add 24.0
+]
+fn news_line [float x, float top, float w, str s] float [
+    kit.words [x add 5.0], [top add 11.25], '•', 15.0, 400, kit.mu, 255
+    = top add [kit.block [x add 18.0], top, s, 15.0, 400, 22.5, [w sub 18.0], kit.tx, 255] add 6.0
+]
+
+# ---- Shortcuts ------------------------------------------------------------
+
+fn key_row [float top, str words, str a, str b, str c] float [
+    float right = rx add rw
+    int k = 2
+    while [k ge 0] [
+        str s = a
+        if [k eq 1] [ s = b ]
+        if [k eq 2] [ s = c ]
+        if [s] [
+            float w = kit.high 22.0, [[text_measure s, 12.0, 500] add 12.0]
+            paint_round [right sub w], [top add 3.0], w, 22.0, 6.0, kit.s2, 255
+            kit.words_mid [right sub [w div 2.0]], [top add 14.0], s, 12.0, 500, kit.tx, 255
+            right = right sub w sub 4.0
+        ]
+        k = k sub 1
+    ]
+    kit.words_fit rx, [top add 14.0], words, 14.0, 400, kit.mu, 255, [right sub rx sub 12.0]
+    = top add 28.0
+]
+fn key_heading [float top, str s] float [
+    kit.words rx, [top add 26.0], s, 14.0, 600, kit.tx, 255
+    = top add 42.0
+]
+# Two columns where there is room for them.
+fn keys_body [float top] float [
+    float first = top
+    beside = frame.w ge 600.0
+    rx = frame.x add 24.0
+    rw = frame.w sub 48.0
+    if [beside] [ rw = [rw sub 48.0] div 2.0 ]
+    top = key_row top, [say.w_find []], 'Ctrl', 'K', null
+    top = key_row top, [say.w_next []], 'F3', null, null
+    top = key_row top, [say.w_put_for []], 'Ctrl', 'H', null
+    top = key_row top, [say.w_new_ []], 'Ctrl', 'N', null
+    top = key_row top, [say.w_close []], 'Ctrl', 'W', null
+    top = key_row top, [say.w_save_as []], 'Ctrl', 'S', null
+    top = key_row top, [say.w_open_file []], 'Ctrl', 'O', null
+    top = key_row top, [say.w_undo []], 'Ctrl', 'Z', null
+    top = key_row top, [say.w_redo []], 'Ctrl', 'Shift', 'Z'
+    top = key_row top, [say.w_reopen []], 'Ctrl', 'Shift', 'T'
+    top = key_row top, [say.w_paste_plain []], 'Ctrl', 'Shift', 'V'
+    top = key_row top, [say.w_move_line []], 'Alt', '↑', '↓'
+    top = key_row top, [say.w_tick []], 'Ctrl', 'Enter', null
+    top = key_row top, [say.w_text_size []], 'Ctrl', '+', '−'
+    top = key_row top, [say.w_full []], 'F11', null, null
+    top = key_row top, [say.w_fixes []], 'Ctrl', '.', null
+    top = key_row top, [say.w_settings []], 'Ctrl', ',', null
+    top = key_row top, [say.w_shortcuts []], 'Ctrl', '/', null
+    float most = top
+    if [beside] [
+        rx = rx add rw add 48.0
+        top = first sub 16.0
+    ]
+    top = key_heading top, [say.w_selected []]
+    top = key_row top, [say.w_bold []], 'Ctrl', 'B', null
+    top = key_row top, [say.w_italic []], 'Ctrl', 'I', null
+    top = key_row top, [say.w_b_pre []], 'Ctrl', 'E', null
+    top = key_row top, [say.w_link []], 'Ctrl', 'L', null
+    top = key_row top, [say.w_strike []], 'Ctrl', 'Shift', 'X'
+    top = key_row top, [say.w_mark []], 'Ctrl', 'Shift', 'H'
+    top = key_heading top, [say.w_around []]
+    top = key_row top, [say.w_bold []], '**', null, null
+    top = key_row top, [say.w_italic []], '*', null, null
+    top = key_row top, [say.w_strike []], '~~', null, null
+    top = key_row top, [say.w_mark []], '==', null, null
+    top = key_row top, [say.w_b_pre []], '`', null, null
+    top = key_heading top, [say.w_line_start []]
+    top = key_row top, [say.w_add []], '/', null, null
+    top = key_row top, [say.w_b_h2 []], '##', null, null
+    top = key_row top, [say.w_b_ul []], '-', null, null
+    top = key_row top, [say.w_b_ol []], '1.', null, null
+    top = key_row top, [say.w_b_todo []], '[]', null, null
+    top = key_row top, [say.w_step_in []], 'Tab', null, null
+    top = key_row top, [say.w_b_quote []], '>', null, null
+    top = key_row top, [say.w_b_hr []], '---', null, null
+    = [kit.high top, most] add 24.0
+]
+
+# ---- The first start ------------------------------------------------------
+
+int writing_since = 0
+pub fn write_name [] int [
+    writing_since = kit.now add 250
+    kit.dirty = true
+    = 0
+]
+extern fn sin [float x] float
+fn stroke_of [int i] str [
+    = match i [
+        is 0 [ art.logo_s ]
+        is 1 [ art.logo_tub ]
+        is 2 [ art.logo_cross ]
+        else [ art.logo_way ]
+    ]
+]
+# Milliseconds of every step. Odd ones are the ways through the air.
+fn step_ms [int i] int [
+    = match i [
+        is 0 [ 520 ]
+        is 1 [ 200 ]
+        is 2 [ 1500 ]
+        is 3 [ 240 ]
+        is 4 [ 260 ]
+        is 5 [ 320 ]
+        else [ 160 ]
+    ]
+]
+fn soft [float k] float [ = k mul k mul [3.0 sub [2.0 mul k]] ]
+fn paint_name [float x, float y, float scale, int alpha] int [
+    float px = 476.0
+    float py = 141.0
+    float lean = 0.0
+    int gone = kit.now sub writing_since
+    bool done = kit.still or writing_since eq 0
+    if [gone lt 0] [ gone = 0 ]
+    ink.dress 6, kit.tx
+    ink.plain [x add [14.0 mul scale]], [y add [4.0 mul scale]], scale
+    int i = 0
+    while [i lt 7 and not done] [
+        int ms = step_ms i
+        float k = kit.low 1.0, [[gone add 0.0] div ms]
+        float e = soft k
+        int stroke = i div 2
+        if [i mod 2 eq 0] [
+            ink.draw_part [stroke_of stroke], e, alpha
+            if [k lt 1.0] [
+                ink.end_of [stroke_of stroke], e
+                px = ink.end_x
+                py = ink.end_y
+                lean = [sin [gone div 70.0]] mul 1.6
+                kit.moving = true
+                break
+            ]
+        ] else [
+            if [k lt 1.0] [
+                ink.end_of [stroke_of stroke], 1.0
+                float ax = ink.end_x
+                float ay = ink.end_y
+                ink.end_of [stroke_of [stroke add 1]], 0.0
+                px = ax add [[ink.end_x sub ax] mul e]
+                py = ay add [[ink.end_y sub ay] mul e]
+                lean = [sin [3.14159 mul k]] mul 26.0
+                kit.moving = true
+                break
+            ]
+        ]
+        gone = gone sub ms
+        i = i add 1
+    ]
+    if [i eq 7 or done] [
+        writing_since = 0
+        if [done] [
+            i = 0
+            while [i lt 4] [
+                ink.draw [stroke_of i], 0.0, 0.0, 1.0, alpha
+                i = i add 1
+            ]
+        ]
+    ]
+    = ink.writer [x add [[px add 14.0] mul scale]], [y add [[py add 4.0] mul scale]], lean, [4.2 mul scale], notes.pencil, kit.tx, alpha
+]
+fn hello_body [] int [
+    float sw = [stage_w []] add 0.0
+    float sh = [stage_h []] add 0.0
+    float a = 1.0
+    if [frame.leaving []] [ a = frame.left [] ]
+    kit.level = 1
+    bool lifted = false
+    if [a lt 1.0] [ lifted = paint_layer 0.0, 0.0, sw, sh ]
+    paint_fill 0.0, 0.0, sw, sh, kit.bg, 255
+    kit.zone_plain ids.sheet, 0, 0.0, 0.0, sw, sh, cursor_arrow
+    float col = kit.low 440.0, [sw sub 48.0]
+    float nw = kit.low 400.0, col
+    float nh = nw mul 226.0 div 710.0
+    float gap = 56.0
+    if [sh lt 640.0] [ gap = 28.0 ]
+    float tall = nh add gap add 73.0 add 22.0 add 121.0 add 32.0 add 48.0
+    float y = kit.whole [kit.high 24.0, [[sh sub tall] div 2.0]]
+    # The sheet of the settings is as wide as this column with its sides.
+    frame.x = kit.whole [[sw sub col] div 2.0] sub 24.0
+    frame.w = col add 48.0
+    frame.y = 0.0
+    frame.shown = sh
+    frame.tall = sh
+    frame.pinned = 0.0
+    kit.zone ids.hello_name, 0, [[sw sub nw] div 2.0], y, nw, nh, 20.0
+    paint_name [[sw sub nw] div 2.0], y, [nw div 710.0], 255
+    y = y add nh add gap
+    float p = kit.bend kit.soft_out, [kit.part frame.since, 1000, 500]
+    if [p le 0.0] [
+        if [lifted] [ paint_layer_end 1.0, 0.0, 0.0, 0.0, 0.0, [kit.light a] ]
+        = 0
+    ]
+    bool rises = false
+    if [p lt 1.0 and not lifted] [ rises = paint_layer frame.x, y, frame.w, [sh sub y] ]
+    y = languages y
+    y = [frame.cup y] add 32.0
+    str s = say.w_begin []
+    float bw = kit.button_w s, 15.0, 28.0
+    kit.button ids.begin, 0, [[sw sub bw] div 2.0], y, bw, 48.0, s, 15.0, 0
+    if [rises] [ paint_layer_end 1.0, 0.0, 0.0, 0.0, [10.0 mul [1.0 sub p]], [kit.light p] ]
+    if [lifted] [ paint_layer_end 1.0, 0.0, 0.0, 0.0, 0.0, [kit.light a] ]
+    = 0
+]
+
+# ---- All of them ----------------------------------------------------------
+
+fn body [float top] float [
+    int win = frame.win
+    = match win [
+        is 2 [ day_body top ]
+        is 3 [ settings_body top ]
+        is 5 [ trash_body top ]
+        is 6 [ update_body top ]
+        else [ keys_body top ]
+    ]
+]
+fn title [] str [
+    int win = frame.win
+    = match win [
+        is 2 [ say.w_today [] ]
+        is 3 [ say.w_settings [] ]
+        is 5 [ say.w_deleted [] ]
+        is 6 [ say.w_upd_ready update_name ]
+        else [ say.w_shortcuts [] ]
+    ]
+]
+pub fn paint [] int [
+    if [frame.win eq frame.hello] [ = hello_body [] ]
+    float wide = 440.0
+    if [frame.win eq frame.settings] [ wide = 680.0 ]
+    if [frame.win eq frame.keys] [ wide = 760.0 ]
+    if [frame.win eq frame.trash] [ wide = 520.0 ]
+    frame.place wide, 0.45
+    kit.measure true
+    float high = body frame.head_h
+    kit.measure false
+    frame.pinned = frame.head_h
+    float top = frame.begin_sheet high
+    frame.cut_all []
+    body [top add frame.head_h]
+    frame.cut_done []
+    frame.head [title []]
+    = frame.end_sheet []
+]

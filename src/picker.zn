@@ -1,0 +1,395 @@
+# The file window of the desktop. It is asked for over D-Bus, as every app in a
+# box does it, or else zenity or kdialog shows one. Nothing here waits: `step`
+# says when there is an answer.
+use './text.zn' as text
+use './run.zn' as run
+
+link 'dbus-1'
+extern fn dbus_bus_get_private [int kind, ptr char err] ptr char
+extern fn dbus_connection_set_exit_on_disconnect [ptr char c, int on] int
+extern fn dbus_connection_send [ptr char c, ptr char m, ptr int serial] int
+extern fn dbus_connection_flush [ptr char c] int
+extern fn dbus_connection_read_write [ptr char c, int ms] int
+extern fn dbus_connection_pop_message [ptr char c] ptr char
+extern fn dbus_connection_close [ptr char c] int
+extern fn dbus_connection_unref [ptr char c] int
+extern fn dbus_message_new_method_call [str to, str path, str face, str method] ptr char
+extern fn dbus_message_unref [ptr char m] int
+extern fn dbus_message_get_type [ptr char m] int
+extern fn dbus_message_get_reply_serial [ptr char m] int
+extern fn dbus_message_is_signal [ptr char m, str face, str name] int
+extern fn dbus_message_iter_init [ptr char m, ptr char i] int
+extern fn dbus_message_iter_init_append [ptr char m, ptr char i] int
+extern fn dbus_message_iter_append_basic [ptr char i, int kind, ptr char value] int
+extern fn dbus_message_iter_open_container [ptr char i, int kind, str sign, ptr char inner] int
+extern fn dbus_message_iter_close_container [ptr char i, ptr char inner] int
+extern fn dbus_message_iter_get_arg_type [ptr char i] int
+extern fn dbus_message_iter_recurse [ptr char i, ptr char inner] int
+extern fn dbus_message_iter_next [ptr char i] int
+extern fn dbus_message_iter_get_basic [ptr char i, ptr char value] int
+
+struct Word [
+    str s
+]
+
+ptr char bus = null
+ptr int serial = null
+bool shows = false
+int pid = 0
+int fd = -1
+ptr text.Text said = null
+int began = 0
+# What was chosen, after `step` said 1.
+pub str file = null
+
+# What app.zn asked for, and for which note.
+pub int what = 0
+pub int note = 0
+
+pub fn busy [] bool [ = bus ne null or pid gt 0 ]
+
+fn cursor [] ptr char [
+    # As large as D-Bus says at most.
+    ptr int i = sys.alloc 40
+    = i as ptr char
+]
+fn add_str [ptr char i, str s] int [
+    ptr Word w = sys.alloc 1
+    w[0].s = s
+    dbus_message_iter_append_basic i, 115, [w as ptr char]
+    sys.free w
+    = 0
+]
+fn add_num [ptr char i, int kind, int v] int [
+    ptr int w = sys.alloc 2
+    w[0] = v
+    w[1] = 0
+    dbus_message_iter_append_basic i, kind, [w as ptr char]
+    sys.free w
+    = 0
+]
+
+# The entries of a dictionary: a name and any value.
+ptr char list = null
+ptr char entry = null
+ptr char value = null
+fn begin_entry [str name, str sign] int [
+    dbus_message_iter_open_container list, 101, null, entry
+    add_str entry, name
+    = dbus_message_iter_open_container entry, 118, sign, value
+]
+fn end_entry [] int [
+    dbus_message_iter_close_container entry, value
+    = dbus_message_iter_close_container list, entry
+]
+fn say_bool [str name, bool on] int [
+    begin_entry name, 'b'
+    add_num value, 98, [on as int]
+    = end_entry []
+]
+
+fn ask_bus [str parent, str title, str dir, bool folder, str kinds, str kinds_name] bool [
+    # Without an address the library would start a bus of its own.
+    if [not [run.env 'DBUS_SESSION_BUS_ADDRESS']] [
+        str place = run.env 'XDG_RUNTIME_DIR'
+        if [not place] [ = false ]
+        if [not fs.exists [text.join place, '/bus']] [ = false ]
+    ]
+    bus = dbus_bus_get_private 0, null
+    if [not bus] [ = false ]
+    dbus_connection_set_exit_on_disconnect bus, 0
+    ptr char m = dbus_message_new_method_call 'org.freedesktop.portal.Desktop', '/org/freedesktop/portal/desktop', 'org.freedesktop.portal.FileChooser', 'OpenFile'
+    if [not m] [ = false ]
+    ptr char i = cursor []
+    list = cursor []
+    entry = cursor []
+    value = cursor []
+    dbus_message_iter_init_append m, i
+    add_str i, parent
+    add_str i, title
+    dbus_message_iter_open_container i, 97, '{sv}', list
+    say_bool 'modal', true
+    if [folder] [ say_bool 'directory', true ]
+    if [dir] [
+        ptr char bytes = cursor []
+        begin_entry 'current_folder', 'ay'
+        dbus_message_iter_open_container value, 97, 'y', bytes
+        int k = 0
+        while [k lt str.len dir] [
+            add_num bytes, 121, [text.byte dir, k]
+            k = k add 1
+        ]
+        add_num bytes, 121, 0
+        dbus_message_iter_close_container value, bytes
+        end_entry []
+        sys.free bytes
+    ]
+    if [kinds] [
+        ptr char all = cursor []
+        ptr char one = cursor []
+        ptr char globs = cursor []
+        ptr char glob = cursor []
+        begin_entry 'filters', 'a(sa(us))'
+        dbus_message_iter_open_container value, 97, '(sa(us))', all
+        dbus_message_iter_open_container all, 114, null, one
+        add_str one, kinds_name
+        dbus_message_iter_open_container one, 97, '(us)', globs
+        int from = 0
+        while [from lt str.len kinds] [
+            int end = text.find kinds, ' ', from
+            if [end lt 0] [ end = str.len kinds ]
+            dbus_message_iter_open_container globs, 114, null, glob
+            add_num glob, 117, 0
+            add_str glob, [any_case [text.part kinds, from, end]]
+            dbus_message_iter_close_container globs, glob
+            from = end add 1
+        ]
+        dbus_message_iter_close_container one, globs
+        dbus_message_iter_close_container all, one
+        dbus_message_iter_close_container value, all
+        end_entry []
+        sys.free all
+        sys.free one
+        sys.free globs
+        sys.free glob
+    ]
+    dbus_message_iter_close_container i, list
+    if [not serial] [ serial = sys.alloc 2 ]
+    bool sent = [dbus_connection_send bus, m, serial] ne 0
+    dbus_connection_flush bus
+    dbus_message_unref m
+    sys.free i
+    sys.free list
+    sys.free entry
+    sys.free value
+    shows = false
+    = sent
+]
+# '*.png' also finds PHOTO.PNG.
+pub fn any_case [str glob] str [
+    ptr text.Text t = text.new []
+    int i = 0
+    while [i lt str.len glob] [
+        int c = text.byte glob, i
+        if [c ge 97 and c le 122] [
+            text.put t, 91
+            text.put t, c
+            text.put t, [c sub 32]
+            text.put t, 93
+        ] else [ text.put t, c ]
+        i = i add 1
+    ]
+    str s = text.temp [text.take t]
+    text.free t
+    = s
+]
+fn leave_bus [] int [
+    if [not bus] [ = 0 ]
+    dbus_connection_close bus
+    dbus_connection_unref bus
+    bus = null
+    = 0
+]
+
+fn ask_program [str title, str dir, bool folder, str kinds, str kinds_name] bool [
+    str at = text.join dir, '/'
+    if [run.has 'kdialog' and not [run.has 'zenity']] [
+        run.begin 'kdialog'
+        run.arg '--title'
+        run.arg title
+        if [folder] [
+            run.arg '--getexistingdirectory'
+            run.arg at
+        ] else [
+            run.arg '--getopenfilename'
+            run.arg at
+            if [kinds] [ run.arg kinds ]
+        ]
+    ] else [
+        if [not [run.has 'zenity']] [ = false ]
+        run.begin 'zenity'
+        run.arg '--file-selection'
+        run.arg '--title'
+        run.arg title
+        run.arg '--filename'
+        run.arg at
+        if [folder] [ run.arg '--directory' ]
+        if [kinds] [
+            run.arg '--file-filter'
+            run.arg [text.join [text.join kinds_name, ' | '], [any_case kinds]]
+        ]
+    ]
+    pid = run.start false, true
+    fd = run.output
+    said = text.new []
+    = pid gt 0
+]
+# What the second way needs, should the first one fail.
+str held_title = null
+str held_dir = null
+str held_kinds = null
+str held_name = null
+bool held_folder = false
+fn keep [str old, str new] str [
+    if [old] [ sys.free old ]
+    if [not new] [ = null ]
+    = text.own new
+]
+# Shows the window: in this folder, for a folder or for files like '*.png *.jpg'.
+# False when there is no such window here.
+pub fn ask [str parent, str title, str dir, bool folder, str kinds, str kinds_name, int now] bool [
+    # One that is still open may lie behind other windows, so a new one comes.
+    stop []
+    held_title = keep held_title, title
+    held_dir = keep held_dir, dir
+    held_kinds = keep held_kinds, kinds
+    held_name = keep held_name, kinds_name
+    held_folder = folder
+    began = now
+    if [ask_bus parent, title, dir, folder, kinds, kinds_name] [ = true ]
+    leave_bus []
+    = ask_program title, dir, folder, kinds, kinds_name
+]
+fn hex [int c] int [
+    if [c ge 48 and c le 57] [ = c sub 48 ]
+    if [c ge 65 and c le 70] [ = c sub 55 ]
+    if [c ge 97 and c le 102] [ = c sub 87 ]
+    = -1
+]
+# The path in an address like file:///a%20b, or null.
+pub fn path_of [str address] str [
+    if [not [str.starts address, 'file://']] [ = null ]
+    int i = 7
+    int n = str.len address
+    while [i lt n and [text.byte address, i] ne 47] [ i = i add 1 ]
+    ptr text.Text t = text.new []
+    while [i lt n] [
+        int c = text.byte address, i
+        if [c eq 37 and i add 2 lt n] [
+            int a = hex [text.byte address, [i add 1]]
+            int b = hex [text.byte address, [i add 2]]
+            if [a ge 0 and b ge 0] [
+                c = a mul 16 add b
+                i = i add 2
+            ]
+        ]
+        if [c gt 0] [ text.put t, c ]
+        i = i add 1
+    ]
+    str s = text.temp [text.take t]
+    text.free t
+    = s
+]
+fn number_in [ptr char i] int [
+    ptr int w = sys.alloc 2
+    w[0] = 0
+    dbus_message_iter_get_basic i, [w as ptr char]
+    int v = w[0]
+    sys.free w
+    = v
+]
+fn word_in [ptr char i] str [
+    ptr Word w = sys.alloc 1
+    w[0].s = null
+    dbus_message_iter_get_basic i, [w as ptr char]
+    str s = w[0].s
+    sys.free w
+    = s
+]
+# 0 when all went well: then `file` is the first one that was chosen.
+fn read_answer [ptr char m] int [
+    ptr char i = cursor []
+    ptr char all = cursor []
+    ptr char one = cursor []
+    ptr char any = cursor []
+    ptr char words = cursor []
+    int k = 2
+    if [[dbus_message_iter_init m, i] ne 0 and [dbus_message_iter_get_arg_type i] eq 117] [
+        k = number_in i
+        dbus_message_iter_next i
+        file = keep file, null
+        if [k eq 0 and [dbus_message_iter_get_arg_type i] eq 97] [
+            dbus_message_iter_recurse i, all
+            while [[dbus_message_iter_get_arg_type all] eq 101] [
+                dbus_message_iter_recurse all, one
+                bool this = str.eq [word_in one], 'uris'
+                dbus_message_iter_next one
+                if [this and [dbus_message_iter_get_arg_type one] eq 118] [
+                    dbus_message_iter_recurse one, any
+                    if [[dbus_message_iter_get_arg_type any] eq 97] [
+                        dbus_message_iter_recurse any, words
+                        if [[dbus_message_iter_get_arg_type words] eq 115 and not file] [ file = keep file, [path_of [word_in words]] ]
+                    ]
+                ]
+                dbus_message_iter_next all
+            ]
+        ]
+    ]
+    sys.free i
+    sys.free all
+    sys.free one
+    sys.free any
+    sys.free words
+    = k
+]
+# 0 nothing yet, 1 `file` was chosen, 2 it was closed, 3 there is no such window.
+pub fn step [int now] int [
+    if [pid gt 0] [
+        while [run.ready fd, 0] [
+            if [[run.take fd, said] gt 0] [ continue ]
+            run.shut fd
+            run.ended pid, true
+            pid = 0
+            str s = text.take said
+            text.free said
+            int n = str.len s
+            if [n gt 0] [ if [[text.byte s, [n sub 1]] eq 10] [ n = n sub 1 ] ]
+            file = keep file, [text.part s, 0, n]
+            sys.free s
+            if [run.code eq 0 and n gt 0] [ = 1 ]
+            # 1 is Cancel. Else it could not even start.
+            if [run.code eq 1 or run.code eq 0] [ = 2 ]
+            = 3
+        ]
+        = 0
+    ]
+    if [not bus] [ = 2 ]
+    bool there = [dbus_connection_read_write bus, 0] ne 0
+    bool bad = not there
+    while [not bad] [
+        ptr char m = dbus_connection_pop_message bus
+        if [not m] [ break ]
+        int kind = dbus_message_get_type m
+        if [[dbus_message_get_reply_serial m] eq serial[0]] [
+            if [kind eq 3] [ bad = true ]
+            if [kind eq 2] [ shows = true ]
+        ]
+        if [[dbus_message_is_signal m, 'org.freedesktop.portal.Request', 'Response'] ne 0] [
+            int k = read_answer m
+            dbus_message_unref m
+            leave_bus []
+            if [k eq 0 and file] [ = 1 ]
+            # Esc is 1 in some and 2 in others.
+            = 2
+        ]
+        dbus_message_unref m
+    ]
+    if [bad or [not shows and now sub began gt 6000]] [
+        leave_bus []
+        = second_way []
+    ]
+    = 0
+]
+fn second_way [] int [
+    if [ask_program held_title, held_dir, held_folder, held_kinds, held_name] [ = 0 ]
+    = 3
+]
+pub fn stop [] int [
+    leave_bus []
+    if [pid gt 0] [
+        run.shut fd
+        run.stop pid
+        pid = 0
+    ]
+    = 0
+]

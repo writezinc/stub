@@ -1,0 +1,528 @@
+# Strings: putting them together byte by byte, looking into them, and dates.
+extern fn memcpy [ptr int to, ptr int from, long n] ptr int
+extern fn memcmp [ptr int a, ptr int b, long n] int
+extern fn time [ptr int out] int
+extern fn localtime_r [ptr int when, ptr int out] ptr int
+extern fn strstr [str a, str b] str
+
+struct Box [
+    ptr int p
+]
+ptr Box box = null
+
+# The address this many bytes further on.
+pub fn further [ptr int base, int offset] ptr int [
+    if [not box] [ box = sys.alloc 1 ]
+    box[0].p = base
+    ptr int w = box as ptr int
+    int old = w[0]
+    int top = 1 shl 31
+    w[0] = old add offset
+    if [[w[0] bxor top] lt [old bxor top]] [ w[1] = w[1] add 1 ]
+    = box[0].p
+]
+
+# A byte of a string. Asking str.at for one far in walks there every time. It
+# copies this one byte and nothing after it: a number is four bytes, and one
+# read at the end of a string would go past it, where the optimizer may make up
+# what stands there.
+ptr int one = null
+pub fn byte [str s, int i] int [
+    if [not one] [
+        one = sys.alloc 1
+        one[0] = 0
+    ]
+    memcpy one, [further [s as ptr int], i], 1
+    = one[0]
+]
+
+# How many bytes a and b have in common at the front, or at the back where they
+# are n and m long, but not more than `most`. Long pieces go first.
+pub fn same_front [str a, str b, int most] int [
+    int k = 0
+    while [k add 256 le most] [
+        if [[memcmp [further [a as ptr int], k], [further [b as ptr int], k], 256] ne 0] [ break ]
+        k = k add 256
+    ]
+    while [k lt most and [byte a, k] eq [byte b, k]] [ k = k add 1 ]
+    = k
+]
+pub fn same_back [str a, int n, str b, int m, int most] int [
+    int k = 0
+    while [k add 256 le most] [
+        if [[memcmp [further [a as ptr int], [n sub k sub 256]], [further [b as ptr int], [m sub k sub 256]], 256] ne 0] [ break ]
+        k = k add 256
+    ]
+    while [k lt most and [byte a, [n sub 1 sub k]] eq [byte b, [m sub 1 sub k]]] [ k = k add 1 ]
+    = k
+]
+
+# A string that grows. `take` hands it out and starts over.
+pub struct Text [
+    ptr int data
+    pub int n
+    int room
+]
+pub fn new [] ptr Text [
+    ptr Text t = sys.alloc 1
+    t[0] = Text [null, 0, 0]
+    = t
+]
+pub fn free [ptr Text t] int [
+    if [not t] [ = 0 ]
+    if [t[0].data] [ sys.free t[0].data ]
+    sys.free t
+    = 0
+]
+fn need [ptr Text t, int more] bool [
+    int want = t[0].n add more add 8
+    if [want le t[0].room] [ = true ]
+    int room = t[0].room mul 2
+    if [room lt want] [ room = want ]
+    if [room lt 64] [ room = 64 ]
+    room = [room add 3] div 4 mul 4
+    ptr int data = sys.alloc [room div 4]
+    if [not data] [ = false ]
+    if [t[0].data] [
+        if [t[0].n gt 0] [ memcpy data, t[0].data, t[0].n ]
+        sys.free t[0].data
+    ]
+    t[0].data = data
+    t[0].room = room
+    = true
+]
+pub fn put [ptr Text t, int code] int [
+    if [not need t, 1] [ = 0 ]
+    int k = t[0].n shr 2
+    int s = [t[0].n band 3] mul 8
+    if [s eq 0] [ t[0].data[k] = code band 255 ]
+    else [ t[0].data[k] = [t[0].data[k] band [[1 shl s] sub 1]] bor [[code band 255] shl s] ]
+    t[0].n = t[0].n add 1
+    = 1
+]
+pub fn add_part [ptr Text t, str s, int from, int to] int [
+    int n = to sub from
+    if [not s or n le 0] [ = 0 ]
+    if [not need t, n] [ = 0 ]
+    memcpy [further t[0].data, t[0].n], [further [s as ptr int], from], n
+    t[0].n = t[0].n add n
+    = n
+]
+pub fn add [ptr Text t, str s] int [ = add_part t, s, 0, [str.len s] ]
+pub fn add_int [ptr Text t, int v] int [
+    str s = int.str v
+    add t, s
+    sys.free s
+    = 0
+]
+pub fn take [ptr Text t] str [
+    need t, 1
+    put t, 0
+    str s = t[0].data as str
+    t[0] = Text [null, 0, 0]
+    = s
+]
+# What it is so far, until it changes.
+pub fn peek [ptr Text t] str [
+    put t, 0
+    t[0].n = t[0].n sub 1
+    = t[0].data as str
+]
+# Puts another byte in the place of one that is there.
+pub fn change [ptr Text t, int i, int code] int [
+    int s = [i band 3] mul 8
+    int all = t[0].data[i shr 2]
+    int was = [all shr s] band 255
+    t[0].data[i shr 2] = all bxor [[was bxor [code band 255]] shl s]
+    = 0
+]
+pub fn clear [ptr Text t] int [
+    t[0].n = 0
+    = 0
+]
+
+# Without the codes that a note uses for itself. The caller frees it.
+pub fn tidy [str s] str [
+    ptr Text t = new []
+    int n = str.len s
+    int i = 0
+    while [i lt n] [
+        int c = byte s, i
+        if [c ge 32 or c eq 9 or c eq 10] [ put t, c ]
+        i = i add 1
+    ]
+    str out = take t
+    free t
+    = out
+]
+fn put_letter [ptr Text t, int code] int [
+    if [code lt 128] [ = put t, code ]
+    if [code lt 2048] [ put t, [192 bor [code shr 6]] ]
+    else [
+        if [code lt 65536] [ put t, [224 bor [code shr 12]] ]
+        else [
+            put t, [240 bor [code shr 18]]
+            put t, [128 bor [[code shr 12] band 63]]
+        ]
+        put t, [128 bor [[code shr 6] band 63]]
+    ]
+    = put t, [128 bor [code band 63]]
+]
+# Is this the UTF-8 that everything here is made of?
+fn is_good [str s, int from, int n] bool [
+    int i = from
+    while [i lt n] [
+        int c = byte s, i
+        if [c eq 0 or [c ge 128 and c lt 194] or c gt 244] [ = false ]
+        int more = [letter_bytes c] sub 1
+        if [i add more ge n] [ = false ]
+        i = i add 1
+        while [more gt 0] [
+            if [[[byte s, i] band 192] ne 128] [ = false ]
+            i = i add 1
+            more = more sub 1
+        ]
+    ]
+    = true
+]
+# What the bytes of a file say, also when Windows wrote it as UTF-16, or null
+# when they are no words. The caller frees it.
+pub fn decode [ptr Text file] str [
+    int n = file[0].n
+    str s = peek file
+    int a = 0
+    int b = 0
+    if [n ge 2] [
+        a = byte s, 0
+        b = byte s, 1
+    ]
+    ptr Text t = new []
+    if [[a eq 255 and b eq 254] or [a eq 254 and b eq 255]] [
+        int low = 0
+        if [a eq 254] [ low = 1 ]
+        int i = 2
+        int high = 0
+        while [i add 1 lt n] [
+            int code = [byte s, [i add low]] bor [[byte s, [i add 1 sub low]] shl 8]
+            i = i add 2
+            if [code ge 55296 and code lt 56320] [
+                high = code
+                continue
+            ]
+            if [code ge 56320 and code lt 57344] [
+                if [high ne 0] [ put_letter t, [65536 add [[high sub 55296] shl 10] add [code sub 56320]] ]
+                high = 0
+                continue
+            ]
+            high = 0
+            if [code ne 0] [ put_letter t, code ]
+        ]
+    ] else [
+        int from = 0
+        if [n ge 3 and a eq 239 and b eq 187] [ if [[byte s, 2] eq 191] [ from = 3 ] ]
+        if [not [is_good s, from, n]] [
+            free t
+            = null
+        ]
+        add_part t, s, from, n
+    ]
+    str out = take t
+    free t
+    = out
+]
+# A number that says which bytes these are. It is never 0.
+pub fn stamp_of [ptr Text file] int [
+    str s = peek file
+    int h = file[0].n mod 16000057
+    int i = 0
+    while [i lt file[0].n] [
+        h = [h mul 131 add [byte s, i]] mod 16000057
+        i = i add 1
+    ]
+    = h add 1
+]
+
+# Strings for one frame. They are freed when enough newer ones came.
+ptr str lent = null
+int lent_at = 0
+int lent_room = 512
+pub fn temp [str s] str [
+    if [not lent] [
+        lent = sys.alloc lent_room
+        int i = 0
+        while [i lt lent_room] [
+            lent[i] = null
+            i = i add 1
+        ]
+    ]
+    if [lent[lent_at]] [ sys.free lent[lent_at] ]
+    lent[lent_at] = s
+    lent_at = [lent_at add 1] mod lent_room
+    = s
+]
+pub fn own [str s] str [ = str.concat s, '' ]
+pub fn join [str a, str b] str [ = temp [str.concat a, b] ]
+pub fn part [str s, int from, int to] str [ = temp [str.slice s, from, to] ]
+
+# The same for a place that is known to be inside. It does not measure the whole
+# string first, which counts when there are many lines.
+pub fn line [str s, int from, int to] str [
+    ptr Text t = new []
+    add_part t, s, from, to
+    str out = take t
+    free t
+    = temp out
+]
+
+# Puts a, b and c where ~1, ~2 and ~3 are.
+pub fn fill [str form, str a, str b, str c] str [
+    ptr Text t = new []
+    int n = str.len form
+    int i = 0
+    while [i lt n] [
+        int k = byte form, i
+        int next = 0
+        if [k eq 126] [ next = byte form, [i add 1] ]
+        if [next ge 49 and next le 51] [
+            if [next eq 49] [ add t, a ]
+            if [next eq 50] [ add t, b ]
+            if [next eq 51] [ add t, c ]
+            i = i add 2
+        ] else [
+            put t, k
+            i = i add 1
+        ]
+    ]
+    str s = take t
+    free t
+    = temp s
+]
+
+pub fn number [int v] str [ = temp [int.str v] ]
+# 12,345
+pub fn commas [int v] str [
+    str s = int.str v
+    int n = str.len s
+    ptr Text t = new []
+    int i = 0
+    while [i lt n] [
+        if [i gt 0 and [n sub i] mod 3 eq 0 and not [i eq 1 and [byte s, 0] eq 45]] [ put t, 44 ]
+        put t, [byte s, i]
+        i = i add 1
+    ]
+    sys.free s
+    str out = take t
+    free t
+    = temp out
+]
+fn two [ptr Text t, int v] int [
+    if [v lt 10] [ put t, 48 ]
+    = add_int t, v
+]
+
+# How long the letter is that begins here, and its code.
+pub fn letter_bytes [int first] int [
+    if [first lt 192] [ = 1 ]
+    if [first lt 224] [ = 2 ]
+    if [first lt 240] [ = 3 ]
+    = 4
+]
+pub fn code_at [str s, int i] int [
+    int a = byte s, i
+    if [a lt 192] [ = a ]
+    int b = [byte s, [i add 1]] band 63
+    if [a lt 224] [ = [[a band 31] shl 6] bor b ]
+    int c = [byte s, [i add 2]] band 63
+    if [a lt 240] [ = [[a band 15] shl 12] bor [b shl 6] bor c ]
+    = [[a band 7] shl 18] bor [b shl 12] bor [c shl 6] bor [[byte s, [i add 3]] band 63]
+]
+pub fn put_code [ptr Text t, int c] int [
+    if [c lt 128] [ = put t, c ]
+    if [c lt 2048] [
+        put t, [192 bor [c shr 6]]
+        = put t, [128 bor [c band 63]]
+    ]
+    if [c lt 65536] [
+        put t, [224 bor [c shr 12]]
+        put t, [128 bor [[c shr 6] band 63]]
+        = put t, [128 bor [c band 63]]
+    ]
+    put t, [240 bor [c shr 18]]
+    put t, [128 bor [[c shr 12] band 63]]
+    put t, [128 bor [[c shr 6] band 63]]
+    = put t, [128 bor [c band 63]]
+]
+pub fn letters [str s] int [
+    int n = str.len s
+    int i = 0
+    int k = 0
+    while [i lt n] [
+        if [[[byte s, i] band 192] ne 128] [ k = k add 1 ]
+        i = i add 1
+    ]
+    = k
+]
+
+# Small letters, of the same length in bytes: Latin and Cyrillic.
+pub fn small_code [int c] int [
+    if [c ge 65 and c le 90] [ = c add 32 ]
+    if [c ge 192 and c le 222 and c ne 215] [ = c add 32 ]
+    if [c ge 256 and c lt 376 and c ne 304 and c ne 305 and c ne 312] [
+        if [[c ge 313 and c le 328]] [ = c add [c band 1] ]
+        = c bor 1
+    ]
+    if [c ge 1040 and c le 1071] [ = c add 32 ]
+    if [c ge 1024 and c le 1039] [ = c add 80 ]
+    if [c ge 1120 and c le 1327 and not [c ge 1154 and c le 1161] and not [c ge 1216 and c le 1231]] [ = c bor 1 ]
+    = c
+]
+pub fn small [str s] str [
+    ptr Text t = new []
+    int n = str.len s
+    int i = 0
+    while [i lt n] [
+        int c = code_at s, i
+        put_code t, [small_code c]
+        i = i add [letter_bytes [byte s, i]]
+    ]
+    str out = take t
+    free t
+    = temp out
+]
+pub fn same_at [str s, int at, str what] bool [
+    int n = str.len what
+    int i = 0
+    while [i lt n] [
+        if [[byte s, [at add i]] ne [byte what, i]] [ = false ]
+        i = i add 1
+    ]
+    = true
+]
+# Where `what` begins in s from here on, or -1.
+pub fn find [str s, str what, int from] int [
+    int n = str.len s
+    int m = str.len what
+    if [m eq 0] [ = 0 sub 1 ]
+    int first = byte what, 0
+    int i = from
+    while [i add m le n] [
+        if [[byte s, i] eq first] [ if [same_at s, i, what] [ = i ] ]
+        i = i add 1
+    ]
+    = 0 sub 1
+]
+pub fn has [str s, str what] bool [ = [find s, what, 0] ge 0 ]
+pub fn ends [str s, str what] bool [
+    int n = str.len s
+    int m = str.len what
+    if [m gt n] [ = false ]
+    = same_at s, [n sub m], what
+]
+pub fn is_space [int c] bool [ = c eq 32 or c eq 9 or c eq 10 or c eq 13 ]
+pub fn trim [str s] str [ = temp [str.trim s] ]
+# A whole number that begins here.
+pub int number_end = 0
+pub fn int_at [str s, int i] int [
+    bool minus = [byte s, i] eq 45
+    if [minus] [ i = i add 1 ]
+    int v = 0
+    while [[byte s, i] ge 48 and [byte s, i] le 57] [
+        v = v mul 10 add [byte s, i] sub 48
+        i = i add 1
+    ]
+    number_end = i
+    if [minus] [ = 0 sub v ]
+    = v
+]
+
+# A paragraph of a written note, without its looks: from this byte on. The next
+# one begins at `next_line`, and `line_kind` is its letter.
+pub int next_line = 0
+pub int line_kind = 0
+pub fn line_words [str s, int i] str [
+    ptr Text t = new []
+    int c = byte s, i
+    line_kind = c
+    i = i add 1
+    while [true] [
+        c = byte s, i
+        if [c eq 0 or c eq 10] [ break ]
+        if [c eq 1] [
+            i = i add 2
+            continue
+        ]
+        if [c eq 2 or c eq 6] [
+            while [c ne 3 and c ne 0] [
+                i = i add 1
+                c = byte s, i
+            ]
+            i = i add 1
+            continue
+        ]
+        if [c eq 11] [ c = 32 ]
+        if [c ne 4 and c ne 5] [ put t, c ]
+        i = i add 1
+    ]
+    next_line = i
+    if [c eq 10] [ next_line = i add 1 ]
+    str out = take t
+    free t
+    = temp out
+]
+
+# Moments are seconds since a day in 2020, so that they fit.
+int since = 1600000000
+pub fn now [] int [ = [time null] sub since ]
+ptr int moment = null
+pub int minute = 0
+pub int hour = 0
+pub int day = 0
+pub int month = 0
+pub int year = 0
+pub int week = 0
+pub fn open_date [int t] int [
+    if [not moment] [ moment = sys.alloc 32 ]
+    moment[0] = t add since
+    moment[1] = 0
+    localtime_r moment, [further moment, 16]
+    minute = moment[5]
+    hour = moment[6]
+    day = moment[7]
+    month = moment[8]
+    year = moment[9] add 1900
+    week = moment[10]
+    = 0
+]
+# 20260131
+pub fn day_of [int t] int [
+    open_date t
+    = year mul 10000 add [[month add 1] mul 100] add day
+]
+# The moment at noon this many days before.
+pub fn noon [int t, int before] int [
+    open_date t
+    = t add [[12 sub hour] mul 3600] sub [minute mul 60] sub [before mul 86400]
+]
+# 2026-01-31
+pub fn iso [int t] str [
+    open_date t
+    ptr Text s = new []
+    add_int s, year
+    put s, 45
+    two s, [month add 1]
+    put s, 45
+    two s, day
+    str out = take s
+    free s
+    = temp out
+]
+pub fn clock [int t] str [
+    open_date t
+    ptr Text s = new []
+    two s, hour
+    put s, 58
+    two s, minute
+    str out = take s
+    free s
+    = temp out
+]

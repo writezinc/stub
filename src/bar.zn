@@ -1,0 +1,455 @@
+# The bar on top: the open notes, the menus, and the buttons of the window. On
+# the right the headings of the note.
+use 'rve' only [stage_w, stage_h, paint_fill, paint_round, paint_dot, paint_gradient_alpha, paint_layer, paint_layer_end, text_measure, text_numbers, paint_clip, cursor_arrow]
+use './text.zn' as text
+use './kit.zn' as kit
+use './doc.zn' as doc
+use './notes.zn' as notes
+use './page.zn' as page
+use './edit.zn' as edit
+use './ink.zn' as ink
+use './art.zn' as art
+use './words.zn' as say
+use './ids.zn' as ids
+
+# 0 none, 1 all notes, 2 more.
+pub int menu = 0
+pub int menu_since = 0
+pub int menu_pick = -1
+# The words of the update in the menu, when there is one.
+pub str update = null
+float scroll = 0.0
+float content = 0.0
+float room = 0.0
+int seen_note = -1
+int seen_count = 0
+pub bool crowded = false
+pub float all_scroll = 0.0
+
+pub fn close [] int [
+    if [menu ne 0] [ kit.dirty = true ]
+    menu = 0
+    menu_pick = -1
+    = 0
+]
+pub fn open [int which] int [
+    bool was = menu eq which
+    close []
+    if [was] [ = 0 ]
+    menu = which
+    menu_since = kit.now
+    kit.dirty = true
+    if [which eq 1] [
+        # So that the open one is seen.
+        int k = 0
+        int i = 0
+        while [i lt notes.cur] [
+            if [notes.all[i].open] [ k = k add 1 ]
+            i = i add 1
+        ]
+        all_scroll = [k mul 40.0] sub 160.0
+    ]
+    = 0
+]
+pub fn name_of [int i] str [
+    if [notes.is_empty i] [ = say.w_untitled [] ]
+    = notes.all[i].name
+]
+fn label_w [int i, float most] float [
+    float pad = 24.0
+    if [i eq notes.cur] [ pad = 14.0 ]
+    = kit.low most, [[text_measure [name_of i], 14.0, 500] add pad]
+]
+fn tab_w [int i, float most] float [
+    if [i eq notes.cur] [ = [label_w i, 190.0] add 32.0 ]
+    = label_w i, most
+]
+fn total [float most] float [
+    float w = 0.0
+    int i = 0
+    while [i lt notes.count] [
+        if [notes.all[i].open] [ w = w add [tab_w i, most] add 3.0 ]
+        i = i add 1
+    ]
+    = w sub 3.0
+]
+pub fn wheel [float by] int [
+    scroll = kit.between [scroll add by], 0.0, [kit.high 0.0, [content sub room]]
+    kit.dirty = true
+    = 0
+]
+pub fn over_tabs [] bool [ = kit.my lt 56.0 and kit.mx gt 80.0 and kit.mx lt 90.0 add room ]
+
+fn paint_tabs [float x, float w, float most] int [
+    float at = 0.0
+    int i = 0
+    kit.clip x, 0.0, w, 56.0
+    while [i lt notes.count] [
+        if [not notes.all[i].open] [
+            i = i add 1
+            continue
+        ]
+        float tw = tab_w i, most
+        float tx = x add at sub scroll
+        bool on = i eq notes.cur
+        if [tx add tw gt x and tx lt x add w] [
+            float lw = tw
+            if [on] [ lw = tw sub 32.0 ]
+            if [on] [ paint_round tx, 8.0, tw, 40.0, 10.0, kit.s2, 255 ]
+            float lit = kit.over [40000 add i], [on or kit.hot ids.tab, i]
+            float right = 12.0
+            if [on] [ right = 2.0 ]
+            kit.words_fit [tx add 12.0], 28.0, [name_of i], 14.0, 500, [kit.mix kit.tx, kit.mu, lit], 255, [lw sub 12.0 sub right add 0.5]
+            kit.zone_in ids.tab, i, tx, 8.0, lw, 40.0, 10.0
+            if [on] [
+                kit.icon art.close_icon, [tx add tw sub 16.0], 28.0, 11.0, [kit.mix kit.tx, kit.mu, [kit.over [50000 add i], [kit.hot ids.tab_shut, i]]], 255
+                kit.zone_in ids.tab_shut, i, [tx add tw sub 32.0], 8.0, 32.0, 40.0, 10.0
+                kit.tip ids.tab_shut, i, [text.join [say.w_close []], ' (Ctrl W)']
+            ]
+        ]
+        at = at add tw add 3.0
+        i = i add 1
+    ]
+    kit.unclip []
+    # The bar fades at the ends where there is more.
+    float a = kit.low 1.0, [scroll div 24.0]
+    if [scroll gt 2.0] [ paint_gradient_alpha x, 4.0, 32.0, 48.0, 0.0, kit.bg, [kit.light a], kit.bg, 0, false ]
+    if [scroll add w lt content sub 2.0] [ paint_gradient_alpha [x add w sub 32.0], 4.0, 32.0, 48.0, 0.0, kit.bg, 0, kit.bg, 255, false ]
+    = 0
+]
+fn show_open [] int [
+    # The open note is never out of sight.
+    if [seen_note eq notes.cur and seen_count eq notes.count] [ = 0 ]
+    seen_note = notes.cur
+    seen_count = notes.count
+    float most = 190.0
+    if [content gt room] [ most = 124.0 ]
+    float at = 0.0
+    int i = 0
+    while [i lt notes.cur] [
+        if [notes.all[i].open] [ at = at add [tab_w i, most] add 3.0 ]
+        i = i add 1
+    ]
+    float w = tab_w notes.cur, most
+    if [at sub 40.0 lt scroll] [ scroll = at sub 40.0 ]
+    if [at add w add 40.0 gt scroll add room] [ scroll = kit.low [at sub 40.0], [at add w add 40.0 sub room] ]
+    = 0
+]
+
+float end_x = 0.0
+float all_right = 0.0
+float more_right = 0.0
+pub fn paint [] int [
+    float w = [stage_w []] add 0.0
+    float to = 1.0
+    if [page.writing] [ to = 0.0 ]
+    if [page.past] [ to = 0.3 ]
+    float a = kit.go 41, to, 300, kit.ease
+    if [a le 0.0] [
+        close []
+        = 0
+    ]
+    if [notes.behind eq 0] [
+        paint_fill 0.0, 0.0, w, 39.2, kit.bg, [kit.light a]
+        paint_gradient_alpha 0.0, 39.2, w, 16.8, 0.0, kit.bg, [kit.light a], kit.bg, 0, true
+    ]
+    bool lifted = false
+    if [a lt 1.0] [ lifted = paint_layer 0.0, 0.0, w, 56.0 ]
+    if [notes.behind ne 0] [ paint_fill 0.0, 0.0, w, 56.0, kit.bg, 255 ]
+    ink.dress notes.pencil, kit.tx
+    ink.plain [18.0 add [14.0 mul 0.1055]], [28.0 sub [109.0 mul 0.1055]], 0.1055
+    ink.ink = kit.tx
+    ink.draw art.name_drawing, 0.0, 0.0, 1.0, 255
+    kit.zone_plain ids.bar, 0, 0.0, 0.0, w, 56.0, cursor_arrow
+
+    # From the right: the window, more, find.
+    float x = w sub 8.0 sub 14.0 sub 14.0
+    int k = 2
+    while [k ge 0] [
+        str drawing = art.smaller_icon
+        if [k eq 1] [ drawing = art.larger_icon ]
+        if [k eq 2] [ drawing = art.shut_icon ]
+        kit.icon drawing, [x add 7.0], 28.0, 14.0, [kit.mix kit.tx, kit.mu, [kit.over [42 add k], [kit.hot ids.window, k]]], 255
+        kit.zone_in ids.window, k, [x sub 10.0], 8.0, 34.0, 40.0, 10.0
+        x = x sub 34.0
+        k = k sub 1
+    ]
+    x = x add 34.0 sub 16.0 sub 4.0 sub 40.0
+    more_right = x add 40.0
+    kit.square ids.more, 0, x, 8.0, art.more_icon, 0.0, [menu eq 2]
+    hop [x add 11.0], 28.0, [kit.mix kit.tx, kit.mu, [kit.over 46, [menu eq 2 or kit.hot ids.more, 0]]]
+    if [update] [ paint_dot [x add 30.5], 19.5, 4.5, kit.ac, 255 ]
+    kit.tip ids.more, 0, [say.w_more []]
+    x = x sub 44.0
+    kit.square ids.find, 0, x, 8.0, art.search_icon, 18.0, false
+    kit.tip ids.find, 0, [text.join [say.w_find []], ' (Ctrl K)']
+    # What is left is for the notes.
+    float left = 86.0
+    if [w lt 640.0] [ left = 86.0 ]
+    room = x sub 4.0 sub 44.0 sub left
+    float most = 190.0
+    content = total most
+    crowded = false
+    if [content gt room add 1.0] [
+        most = 124.0
+        content = total most
+        if [content gt room add 1.0] [
+            crowded = true
+            room = room sub 44.0
+        ]
+    ]
+    if [not crowded] [
+        scroll = 0.0
+        if [menu eq 1] [ close [] ]
+    ]
+    show_open []
+    scroll = kit.between scroll, 0.0, [kit.high 0.0, [content sub room]]
+    float tabs_w = kit.low room, content
+    paint_tabs left, tabs_w, most
+    x = left add tabs_w add 4.0
+    if [crowded] [
+        str n = text.commas [notes.open_count []]
+        float lit = kit.over 47, [menu eq 1 or kit.hot ids.all, 0]
+        if [lit gt 0.0] [ paint_round x, 8.0, 40.0, 40.0, 10.0, kit.s2, [kit.light lit] ]
+        text_numbers true
+        kit.words_mid [x add 20.0], 28.0, n, 14.0, 600, [kit.mix kit.tx, kit.mu, lit], 255
+        text_numbers false
+        kit.zone ids.all, 0, x, 8.0, 40.0, 40.0, 10.0
+        kit.tip ids.all, 0, [say.w_all n]
+        all_right = x add 40.0
+        x = x add 44.0
+    ]
+    kit.square ids.add, 0, x, 8.0, art.add_icon, 18.0, false
+    kit.tip ids.add, 0, [text.join [say.w_new_ []], ' (Ctrl N)']
+    if [lifted] [ paint_layer_end 1.0, 0.0, 0.0, 0.0, 0.0, [kit.light a] ]
+    = 0
+]
+# The three dots hop once when they are pointed at.
+int hop_since = 0
+bool hop_was = false
+fn hop [float x, float y, int color] int [
+    bool on = kit.hot ids.more, 0
+    if [on and not hop_was] [ hop_since = kit.now ]
+    if [not on] [ hop_since = 0 ]
+    hop_was = on
+    int k = 0
+    while [k lt 3] [
+        float up = 0.0
+        if [hop_since ne 0] [
+            float t = kit.part hop_since, [k mul 80], 400
+            if [t lt 1.0] [
+                if [t lt 0.5] [ up = 3.0 mul [kit.bend kit.in_out, [t mul 2.0]] ]
+                else [ up = 3.0 mul [1.0 sub [kit.bend kit.in_out, [t mul 2.0 sub 1.0]]] ]
+            ]
+        ]
+        paint_dot [x add 3.375 add [k mul 5.625]], [y sub up], 1.725, color, 255
+        k = k add 1
+    ]
+    = 0
+]
+
+# ---- Menus ----------------------------------------------------------------
+
+pub int row_count = 0
+# What the rows of the menu do, for app.zn: 0 the update, 1 save, 2 and 3 copy,
+# 4 delete, 5 deleted notes, 6 shortcuts, 7 settings.
+pub fn menu_row [int i] int [
+    if [not update] [ = i add 1 ]
+    = i
+]
+fn row_words [int k] str [
+    = match k [
+        is 0 [ update ]
+        is 1 [ say.w_save_as [] ]
+        is 2 [ say.w_copy_md [] ]
+        is 3 [ say.w_copy_text [] ]
+        is 4 [ say.w_remove [] ]
+        is 5 [ say.w_deleted [] ]
+        is 6 [ say.w_shortcuts [] ]
+        else [ say.w_settings [] ]
+    ]
+]
+fn row_icon [int k] str [
+    = match k [
+        is 1 [ art.down_icon ]
+        is 2 [ art.copy_icon ]
+        is 3 [ art.copy_icon ]
+        is 4 [ art.trash_icon ]
+        is 5 [ art.back_icon ]
+        is 6 [ art.keys_icon ]
+        else [ art.settings_icon ]
+    ]
+]
+# One row of any menu, 40 high.
+pub fn menu_line [int what, int i, float x, float y, float w, str drawing, str words, bool picked] int [
+    if [picked or kit.hot what, i] [ paint_round x, y, w, 40.0, 9.0, kit.s2, 255 ]
+    float tx = x add 10.0
+    if [drawing] [
+        kit.icon drawing, [tx add 8.5], [y add 20.0], 17.0, kit.mu, 255
+        tx = tx add 28.0
+    ]
+    kit.words_fit tx, [y add 20.0], words, 14.0, 500, kit.tx, 255, [x add w sub 10.0 sub tx]
+    = kit.zone_in what, i, x, y, w, 40.0, 9.0
+]
+fn paint_more [] int [
+    int n = 7
+    if [update] [ n = 8 ]
+    row_count = n
+    float h = 12.0 add [n mul 40.0] add 10.0
+    if [update] [ h = h add 10.0 ]
+    float x = more_right sub 240.0
+    float y = 54.0
+    kit.zone_plain ids.panel, 0, x, y, 240.0, h, cursor_arrow
+    kit.sheet menu_since, x, y, 240.0, h, -8.0, true
+    float at = y add 6.0
+    int i = 0
+    while [i lt n] [
+        int k = menu_row i
+        if [k eq 5 or [k eq 1 and update]] [ at = at add 10.0 ]
+        str drawing = row_icon k
+        if [k eq 0] [ drawing = null ]
+        if [k eq 0] [
+            if [i eq menu_pick or kit.hot ids.more_row, i] [ paint_round [x add 6.0], at, 228.0, 40.0, 9.0, kit.s2, 255 ]
+            paint_dot [x add 24.5], [at add 20.0], 4.5, kit.ac, 255
+            kit.words [x add 44.0], [at add 20.0], update, 14.0, 500, kit.tx, 255
+            kit.zone_in ids.more_row, i, [x add 6.0], at, 228.0, 40.0, 9.0
+        ] else [ menu_line ids.more_row, i, [x add 6.0], at, 228.0, drawing, [row_words k], [i eq menu_pick] ]
+        at = at add 40.0
+        i = i add 1
+    ]
+    = kit.drop []
+]
+fn paint_all [] int [
+    int n = notes.open_count []
+    row_count = n
+    float h = kit.low [12.0 add [n mul 40.0]], [kit.low 480.0, [[stage_h []] sub 120.0]]
+    float x = all_right sub 260.0
+    if [x lt 12.0] [ x = 12.0 ]
+    float y = 54.0
+    kit.zone_plain ids.panel, 1, x, y, 260.0, h, cursor_arrow
+    kit.sheet menu_since, x, y, 260.0, h, -8.0, true
+    all_scroll = kit.between all_scroll, 0.0, [12.0 add [n mul 40.0] sub h]
+    kit.clip x, [y add 2.0], 260.0, [h sub 4.0]
+    float at = y add 6.0 sub all_scroll
+    int i = 0
+    int k = 0
+    while [i lt notes.count] [
+        if [notes.all[i].open] [
+            if [at gt y sub 40.0 and at lt y add h] [
+                if [i eq notes.cur or k eq menu_pick or kit.hot ids.all_row, i or kit.hot ids.all_shut, i] [ paint_round [x add 6.0], at, 248.0, 40.0, 9.0, kit.s2, 255 ]
+                kit.words_fit [x add 16.0], [at add 20.0], [name_of i], 14.0, 500, kit.tx, 255, 194.0
+                kit.zone_in ids.all_row, i, [x add 6.0], at, 208.0, 40.0, 9.0
+                kit.icon art.close_icon, [x add 234.0], [at add 20.0], 11.0, [kit.mix kit.tx, kit.mu, [kit.over [51000 add i], [kit.hot ids.all_shut, i]]], 255
+                kit.zone_in ids.all_shut, i, [x add 214.0], at, 40.0, 40.0, 9.0
+            ]
+            at = at add 40.0
+            k = k add 1
+        ]
+        i = i add 1
+    ]
+    kit.unclip []
+    = kit.drop []
+]
+pub fn paint_menu [] int [
+    if [menu eq 1] [ = paint_all [] ]
+    if [menu eq 2] [ = paint_more [] ]
+    = 0
+]
+
+# ---- The outline ----------------------------------------------------------
+
+ptr int heads = null
+int head_count = 0
+int head_turns = 0
+float outline_scroll = 0.0
+fn find_heads [] int [
+    if [not heads] [ heads = sys.alloc 400 ]
+    if [head_turns eq edit.turns] [ = 0 ]
+    head_turns = edit.turns
+    head_count = 0
+    int i = 0
+    while [i lt doc.count and head_count lt 400] [
+        if [doc.is_head doc.list[i].kind and [str.len [text.trim [doc.all_of i]]] gt 0] [
+            heads[head_count] = i
+            head_count = head_count add 1
+        ]
+        i = i add 1
+    ]
+    = 0
+]
+pub fn head [int k] int [ = heads[k] ]
+pub fn wheel_outline [float by] bool [
+    if [not over_outline] [ = false ]
+    outline_scroll = outline_scroll add by
+    kit.dirty = true
+    = true
+]
+bool over_outline = false
+pub fn paint_outline [] int [
+    find_heads []
+    over_outline = false
+    if [head_count lt 2 or stage_w [] le 1000] [ = 0 ]
+    float to = 1.0
+    if [page.writing] [ to = 0.0 ]
+    float a = kit.go 60, to, 300, kit.ease
+    if [a le 0.0] [ = 0 ]
+    # Which heading is being read?
+    int now = 0
+    int i = 0
+    while [i lt head_count] [
+        if [doc.list[heads[i]].y sub page.top lt [stage_h []] mul 0.35] [ now = i ]
+        i = i add 1
+    ]
+    if [page.top gt 0.0 and page.top add [stage_h []] ge page.height sub 4.0] [ now = head_count sub 1 ]
+    bool open = kit.hot_what eq ids.outline or kit.focus_what eq ids.outline and kit.focus_seen
+    float line = 28.0
+    if [open] [ line = 34.0 ]
+    float names = 0.0
+    if [open] [
+        i = 0
+        while [i lt head_count] [
+            names = kit.high names, [text_measure [doc.all_of heads[i]], 13.0, 400]
+            i = i add 1
+        ]
+        names = kit.low names, 210.0
+    ]
+    float w = names add 12.0 add 18.0 add 24.0
+    float h = head_count mul line add 16.0
+    float most = [stage_h []] mul 0.7
+    float full = h
+    if [h gt most] [ h = most ]
+    outline_scroll = kit.between outline_scroll, 0.0, [full sub h]
+    float x = [stage_w []] sub 10.0 sub w
+    float y = kit.whole [[[stage_h []] sub h] div 2.0]
+    over_outline = kit.mx ge x and kit.my ge y and kit.my lt y add h
+    bool lifted = false
+    if [a lt 1.0] [ lifted = paint_layer x, y, w, h ]
+    if [notes.behind ne 0] [ paint_round x, y, w, h, 14.0, kit.bg, 255 ]
+    float ground = kit.over 61, open
+    if [ground gt 0.0] [ paint_round x, y, w, h, 14.0, kit.s1, [kit.light ground] ]
+    kit.zone_plain ids.outline, -1, x, y, w, h, cursor_arrow
+    kit.clip x, y, w, h
+    i = 0
+    float at = y add 8.0 sub outline_scroll
+    while [i lt head_count] [
+        int k = heads[i]
+        float long = 10.0
+        if [doc.list[k].kind eq doc.h1] [ long = 18.0 ]
+        float right = x add w sub 12.0
+        float on = kit.over [62000 add i], [i eq now]
+        paint_round [right sub long], [at add [line div 2.0] sub 1.5], long, 3.0, 2.0, [kit.mix kit.tx, kit.s3, on], 255
+        if [open] [
+            int color = kit.mu
+            if [i eq now or kit.hot ids.outline, i] [ color = kit.tx ]
+            str s = doc.all_of k
+            float sw = kit.low names, [text_measure s, 13.0, 400]
+            kit.words_fit [right sub long sub 12.0 sub sw], [at add [line div 2.0]], s, 13.0, 400, color, [kit.light ground], [names add 0.5]
+        ]
+        kit.zone_in ids.outline, i, [x add 8.0], at, [w sub 16.0], line, 6.0
+        at = at add line
+        i = i add 1
+    ]
+    kit.unclip []
+    if [lifted] [ paint_layer_end 1.0, 0.0, 0.0, 0.0, 0.0, [kit.light a] ]
+    = 0
+]

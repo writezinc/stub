@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+    branches: [main, 'ci-*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    # Debian 13 is the oldest Debian or Ubuntu base here with SDL 3.2.
+    container: debian:trixie
+    timeout-minutes: 25
+    steps:
+      - name: Install build tools and libraries
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git make clang binutils \
+            libsdl3-dev libpango1.0-dev libcairo2-dev libfontconfig-dev libdbus-1-dev libx11-dev fonts-dejavu-core
+      - uses: actions/checkout@v4
+        with: { path: stub }
+      - uses: actions/checkout@v4
+        with: { repository: writezinc/rve, path: rve }
+      - name: Install Zinc
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/writezinc/Zinc/main/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Build and test
+        working-directory: stub
+        run: |
+          sh build.sh release
+          sh tests/run.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: |
+            stub/build/stub-linux-x64.tar.gz
+            stub/build/stub-linux.txt
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: stub }
+      - uses: actions/checkout@v4
+        with: { repository: writezinc/rve, path: rve }
+      - uses: msys2/setup-msys2@v2
+        id: msys
+        with:
+          msystem: CLANG64
+          update: true
+          pacboy: clang:p lld:p llvm-tools:p sdl3:p pango:p cairo:p fontconfig:p glib2:p
+      - name: Install Zinc
+        run: |
+          Add-Content $env:GITHUB_PATH '${{ steps.msys.outputs.msys2-location }}\clang64\bin'
+          irm https://raw.githubusercontent.com/writezinc/Zinc/main/install.ps1 | iex
+          Add-Content $env:GITHUB_PATH "$env:LOCALAPPDATA\Zinc\toolchain\bin"
+      - name: Build and test
+        working-directory: stub
+        run: ./build.ps1 -Test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: stub/build/stub-windows-x64.zip

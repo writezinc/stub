@@ -1,0 +1,574 @@
+# One box for everything: notes, words in this note, and all that the app can
+# do. It also finds files and folders, in the same way.
+use 'rve' only [stage_w, stage_h, paint_round, paint_fill, text_measure, cursor_text]
+use './text.zn' as text
+use './kit.zn' as kit
+use './frame.zn' as frame
+use './doc.zn' as doc
+use './notes.zn' as notes
+use './page.zn' as page
+use './edit.zn' as edit
+use './bar.zn' as bar
+use './over.zn' as over
+use './field.zn' as field
+use './run.zn' as run
+use './art.zn' as art
+use './words.zn' as say
+use './ids.zn' as ids
+
+# What it looks for: 0 anything, 1 what to put instead of a word, 2 a text
+# file, 3 a picture, 4 a folder to save in, 5 the file of this
+# note, 6 a folder for a copy of all notes.
+pub int mode = 0
+# Only words: 1 to go to one of them in this note, 2 to put others for them.
+pub int inside = 0
+pub ptr field.Field ask = null
+str replacing = null
+pub str folder = null
+
+# What a row does.
+pub int open_note = 1
+pub int go_there = 2
+pub int do_this = 3
+pub int replace = 4
+pub int new_named = 5
+pub int replace_all = 6
+pub int open_folder = 7
+pub int open_file = 8
+pub int use_folder = 9
+
+pub struct Row [
+    # The title over it, when it is the first of its group.
+    str title
+    str icon
+    str words
+    int bold
+    int bold_end
+    str small
+    int small_bold
+    int small_end
+    str side
+    pub int does
+    pub int arg
+    pub str name
+]
+pub ptr Row rows = null
+pub int count = 0
+int room = 0
+pub int pick = 0
+str title = null
+str none = null
+bool follow = false
+
+fn own_or_null [str s] str [
+    if [not s] [ = null ]
+    = text.own s
+]
+fn drop [str s] int [
+    if [s] [ sys.free s ]
+    = 0
+]
+fn clear [] int [
+    int i = 0
+    while [i lt count] [
+        drop rows[i].words
+        drop rows[i].small
+        drop rows[i].title
+        drop rows[i].name
+        i = i add 1
+    ]
+    count = 0
+    title = null
+    drop none
+    none = null
+    = 0
+]
+fn row [str icon, str words, str side, int does, int arg, str name] int [
+    if [count eq room] [
+        int more = room mul 2 add 64
+        ptr Row next = sys.alloc more
+        int i = 0
+        while [i lt count] [
+            next[i] = rows[i]
+            i = i add 1
+        ]
+        if [rows] [ sys.free rows ]
+        rows = next
+        room = more
+    ]
+    rows[count] = Row [[own_or_null title], icon, [text.own words], -1, -1, null, -1, -1, side, does, arg, [own_or_null name]]
+    title = null
+    count = count add 1
+    = count sub 1
+]
+fn embolden [int i, str low] int [
+    if [[str.len low] eq 0] [ = 0 ]
+    int at = text.find [text.small rows[i].words], low, 0
+    if [at lt 0] [ = 0 ]
+    rows[i].bold = at
+    rows[i].bold_end = at add [str.len low]
+    = 0
+]
+fn letter_start [str s, int i] int [
+    while [i gt 0 and [[text.byte s, i] band 192] eq 128] [ i = i sub 1 ]
+    = i
+]
+
+# ---- What there is --------------------------------------------------------
+
+pub fn find_here [str low] int [
+    page.forget_found []
+    if [[str.len low] eq 0] [ = 0 ]
+    int i = 0
+    while [i lt doc.count] [
+        if [doc.list[i].n gt 0] [
+            str s = text.small [doc.all_of i]
+            int at = text.find s, low, 0
+            while [at ge 0] [
+                page.add_found i, at, [at add [str.len low]]
+                at = text.find s, low, [at add [str.len low]]
+            ]
+        ]
+        i = i add 1
+    ]
+    = page.found_count
+]
+fn when_of [int i] int [ = notes.all[i].steps[notes.all[i].at].t ]
+fn add_notes [str low] int [
+    int before = -1
+    int made = 0
+    title = say.w_notes []
+    while [made lt 6] [
+        # The one that was written in last comes first.
+        int best = -1
+        int i = 0
+        while [i lt notes.count] [
+            bool may = notes.all[i].gone eq 0
+            if [may and before ge 0] [ may = when_of i lt when_of before or [when_of i eq when_of before and i gt before] ]
+            if [may and best ge 0] [ may = when_of i gt when_of best ]
+            if [may] [ best = i ]
+            i = i add 1
+        ]
+        if [best lt 0] [ break ]
+        before = best
+        bool any = [str.len low] eq 0
+        if [best eq notes.cur] [ continue ]
+        str name = bar.name_of best
+        str side = null
+        if [not notes.all[best].open] [ side = say.w_closed [] ]
+        if [any or text.has [text.small name], low] [
+            embolden [row art.note_icon, name, side, open_note, best, null], low
+            made = made add 1
+            continue
+        ]
+        str all = notes.all[best].now
+        int n = str.len all
+        i = 0
+        while [i lt n] [
+            str line = text.line_words all, i
+            i = text.next_line
+            str quiet = text.small line
+            int at = text.find quiet, low, 0
+            if [at lt 0] [ continue ]
+            int from = letter_start line, [kit_high 0, [at sub 18]]
+            int k = row art.note_icon, name, side, open_note, best, null
+            rows[k].small = str.slice line, from, [str.len line]
+            rows[k].small_bold = at sub from
+            rows[k].small_end = at sub from add [str.len low]
+            made = made add 1
+            break
+        ]
+    ]
+    title = null
+    = made
+]
+fn kit_high [int a, int b] int [
+    if [a gt b] [ = a ]
+    = b
+]
+fn add_here [str low] int [
+    int n = find_here low
+    if [n eq 0] [ = 0 ]
+    title = say.w_here []
+    if [n gt 5] [ title = text.join title, [text.join ' (', [text.join [text.number n], ')']] ]
+    int most = 5
+    if [inside gt 0] [ most = 40 ]
+    int k = 0
+    while [k lt n and k lt most] [
+        str s = doc.all_of page.found[k].i
+        int from = page.found[k].from sub 24
+        if [from lt 0] [ from = 0 ]
+        from = letter_start s, from
+        int to = letter_start s, [low_int [from add 140], [str.len s]]
+        str part = text.part s, from, to
+        int cut = 0
+        if [from gt 0] [
+            part = text.join '…', part
+            cut = 3
+        ]
+        int r = row art.search_icon, part, null, go_there, k, null
+        rows[r].bold = page.found[k].from sub from add cut
+        rows[r].bold_end = page.found[k].to sub from add cut
+        k = k add 1
+    ]
+    = n
+]
+fn low_int [int a, int b] int [
+    if [a lt b] [ = a ]
+    = b
+]
+fn one [str low, str words, str icon, str side, int arg] int [
+    if [[str.len low] gt 0 and not [text.has [text.small words], low]] [ = 0 ]
+    embolden [row icon, words, side, do_this, arg, null], low
+    = 1
+]
+# 0 new, 1 the other look, 2 to 6 the table, 7 save, 8 open, 9 and 10 copy, 11
+# settings, 12 delete, 13 deleted notes, 14 shortcuts, 15 updates, 18 a copy
+# of every note.
+fn add_acts [str low] int [
+    title = say.w_todo []
+    one low, [say.w_new_ []], art.add_icon, null, 0
+    if [kit.dark] [ one low, [say.w_go_light []], art.theme_icon, null, 1 ]
+    else [ one low, [say.w_go_dark []], art.theme_icon, null, 1 ]
+    if [page.grid_at ge 0] [
+        int k = 0
+        while [k lt 5] [
+            one low, [over.grid_name k], [over.grid_icon k], null, [k add 2]
+            k = k add 1
+        ]
+    ]
+    one low, [say.w_save_as []], art.down_icon, 'Ctrl S', 7
+    one low, [say.w_open_file []], art.file_icon, 'Ctrl O', 8
+    one low, [say.w_copy_md []], art.copy_icon, null, 9
+    one low, [say.w_copy_text []], art.copy_icon, null, 10
+    one low, [say.w_save_all []], art.down_icon, null, 18
+    one low, [say.w_settings []], art.settings_icon, 'Ctrl ,', 11
+    one low, [say.w_remove []], art.trash_icon, null, 12
+    one low, [say.w_deleted []], art.back_icon, null, 13
+    one low, [say.w_shortcuts []], art.keys_icon, 'Ctrl /', 14
+    = one low, [say.w_look4 []], art.down_icon, null, 15
+]
+fn fits [str low] bool [
+    if [mode eq 3] [ = text.ends low, '.png' or text.ends low, '.jpg' or text.ends low, '.jpeg' or text.ends low, '.webp' or text.ends low, '.gif' or text.ends low, '.bmp' or text.ends low, '.avif' ]
+    if [mode eq 5 and text.ends low, '.pdf'] [ = true ]
+    = text.ends low, '.md' or text.ends low, '.txt' or text.ends low, '.markdown'
+]
+fn before [str a, str b] bool [
+    a = text.small a
+    b = text.small b
+    int i = 0
+    while [[text.byte a, i] ne 0 and [text.byte a, i] eq [text.byte b, i]] [ i = i add 1 ]
+    = [text.byte a, i] lt [text.byte b, i]
+]
+fn sort_rows [int from] int [
+    # Folders first, and then by name.
+    int gap = [count sub from] div 2
+    while [gap gt 0] [
+        int i = from add gap
+        while [i lt count] [
+            Row r = rows[i]
+            int j = i
+            while [j sub gap ge from] [
+                Row q = rows[j sub gap]
+                bool less = r.does eq open_folder and q.does ne open_folder
+                if [r.does eq q.does] [ less = before r.words, q.words ]
+                if [not less] [ break ]
+                rows[j] = q
+                j = j sub gap
+            ]
+            rows[j] = r
+            i = i add 1
+        ]
+        gap = gap div 2
+    ]
+    = 0
+]
+fn add_files [str low] int [
+    title = short_path folder
+    if [mode eq 4 or mode eq 6] [ row art.check_icon, [say.w_use_folder []], null, use_folder, 0, folder ]
+    if [[str.len low] eq 0 and [str.len folder] gt 1] [
+        str above = path.dirname folder
+        row art.back_icon, [short_path above], null, open_folder, 0, above
+        sys.free above
+    ]
+    str keep_title = title
+    title = null
+    int from = count
+    str names = fs.list folder
+    if [names] [
+        int n = str.len names
+        int i = 0
+        while [i lt n] [
+            int end = text.find names, '\n', i
+            if [end lt 0] [ end = n ]
+            str name = text.part names, i, end
+            i = end add 1
+            if [[str.len name] eq 0 or [text.byte name, 0] eq 46] [ continue ]
+            str quiet = text.small name
+            if [[str.len low] gt 0 and not [text.has quiet, low]] [ continue ]
+            str whole = text.join [text.join folder, '/'], name
+            if [[str.len folder] eq 1] [ whole = text.join '/', name ]
+            bool file = fits quiet
+            if [not file or mode eq 4 or mode eq 6] [
+                if [not [run.is_folder whole]] [ continue ]
+                embolden [row art.file_icon, name, null, open_folder, 0, whole], low
+                continue
+            ]
+            embolden [row art.note_icon, name, null, open_file, 0, whole], low
+        ]
+        sys.free names
+    ]
+    sort_rows from
+    if [count gt 0 and keep_title] [ if [not rows[0].title] [ rows[0].title = text.own keep_title ] ]
+    if [count eq from and mode ne 4 and mode ne 6] [ none = text.own [say.w_empty_folder []] ]
+    = 0
+]
+# With ~ for the folder of the person.
+pub fn short_path [str s] str [
+    str home = run.home []
+    if [str.starts s, home] [
+        if [[str.len s] eq [str.len home]] [ = '~' ]
+        if [[text.byte s, [str.len home]] eq 47] [ = text.join '~', [text.part s, [str.len home], [str.len s]] ]
+    ]
+    = s
+]
+
+pub fn draw [] int [
+    clear []
+    str q = text.trim ask[0].words
+    str low = text.small q
+    kit.dirty = true
+    follow = true
+    if [mode eq 1] [
+        int n = find_here [text.small replacing]
+        row art.reply_icon, [say.w_replace_go [text.commas n]], null, replace_all, 0, null
+        pick = 0
+        = 0
+    ]
+    if [mode ge 2] [
+        add_files low
+        if [pick ge count] [ pick = count sub 1 ]
+        if [pick lt 0] [ pick = 0 ]
+        = 0
+    ]
+    if [inside gt 0] [
+        if [[str.len q] eq 0] [ = find_here '' ]
+        if [[find_here low] eq 0] [ none = text.own [say.w_nothing q] ]
+        else [ if [inside eq 2] [ row art.reply_icon, [say.w_replace q], null, replace, 0, null ] ]
+        add_here low
+        add_notes low
+        if [pick ge count] [ pick = 0 ]
+        = choose pick
+    ]
+    add_notes low
+    int here = add_here low
+    bool any = count gt 0
+    add_acts low
+    if [here gt 0] [ row art.reply_icon, [say.w_replace q], null, replace, 0, null ]
+    if [[str.len q] gt 0] [
+        if [count eq 0] [
+            none = text.own [say.w_nothing q]
+            title = null
+        ]
+        row art.add_icon, [say.w_new_named q], null, new_named, 0, q
+    ]
+    title = null
+    if [pick ge count] [ pick = count sub 1 ]
+    = choose pick
+]
+pub fn choose [int i] int [
+    pick = i
+    follow = true
+    kit.dirty = true
+    page.found_now = -1
+    if [i lt 0 or i ge count] [ = 0 ]
+    if [rows[i].does ne go_there] [ = 0 ]
+    page.found_now = rows[i].arg
+    int k = page.found[page.found_now].i
+    if [page.box_of k, page.found[page.found_now].from, page.found[page.found_now].to] [ page.scroll_to [page.box_y add page.top add page.box_h add 240.0 sub [stage_h []]], 0 ]
+    = 0
+]
+pub fn open [int what] int [
+    if [not ask] [ ask = field.make 200 ]
+    mode = what
+    inside = 0
+    pick = 0
+    field.set ask, ''
+    frame.open frame.box
+    draw []
+    first_file []
+    = kit.focus ids.ask, 0, false
+]
+# The words of the last search, for the next place with them.
+pub str last = null
+pub fn remember [] int [
+    drop last
+    last = text.own [text.trim ask[0].words]
+    = 0
+]
+pub fn fill [str s] int [
+    field.set ask, s
+    field.select_all ask
+    = draw []
+]
+pub fn start_replace [] int [
+    remember []
+    drop replacing
+    replacing = text.own [text.trim ask[0].words]
+    mode = 1
+    field.set ask, ''
+    = draw []
+]
+# Backspace in an empty field: back to what was there, or a folder up.
+pub fn step_back [] bool [
+    if [[str.len ask[0].words] ne 0] [ = false ]
+    if [mode eq 1] [
+        mode = 0
+        field.set ask, replacing
+        draw []
+        = true
+    ]
+    if [mode ge 2 and [str.len folder] gt 1] [
+        str above = path.dirname folder
+        go_into above
+        sys.free above
+        = true
+    ]
+    = false
+]
+pub fn go_into [str dir] int [
+    str next = text.own dir
+    drop folder
+    folder = next
+    field.set ask, ''
+    frame.scroll = 0.0
+    pick = 0
+    draw []
+    = first_file []
+]
+# The first file, and not the way up that stands above it.
+fn first_file [] int [
+    if [mode lt 2 or mode eq 4 or mode eq 6 or count lt 2] [ = 0 ]
+    if [[str.len folder] gt 1] [ pick = 1 ]
+    = 0
+]
+pub fn close [] int [
+    if [inside gt 0 and mode eq 0] [ if [[str.len [text.trim ask[0].words]] gt 0] [ remember [] ] ]
+    inside = 0
+    page.forget_found []
+    = 0
+]
+# Replaces all that was found. Returns how many.
+pub fn replace_now [] int [
+    int n = find_here [text.small replacing]
+    str s = ask[0].words
+    int k = n sub 1
+    while [k ge 0] [
+        int i = page.found[k].i
+        int look = doc.list[i].data[page.found[k].from] band 2147483392
+        doc.cut i, page.found[k].from, page.found[k].to
+        doc.put i, page.found[k].from, s, look
+        k = k sub 1
+    ]
+    page.forget_found []
+    doc.put_caret doc.cp, doc.cb
+    edit.keep false
+    edit.words = doc.words []
+    = n
+]
+
+# ---- Drawing --------------------------------------------------------------
+
+# Words with a part of them bold, as wide as there is room.
+fn rich [float x, float middle, str s, int from, int to, float size, int weight, int color, float w] float [
+    if [from lt 0] [ = kit.words_fit x, middle, s, size, weight, color, 255, w ]
+    float at = x
+    float end = x add w
+    if [from gt 0] [ at = at add [kit.words_fit at, middle, [text.part s, 0, from], size, weight, color, 255, w] ]
+    if [at lt end] [ at = at add [kit.words_fit at, middle, [text.part s, from, to], size, 700, color, 255, [end sub at]] ]
+    if [at lt end] [ at = at add [kit.words_fit at, middle, [text.part s, to, [str.len s]], size, weight, color, 255, [end sub at]] ]
+    = at sub x
+]
+fn high [] float [
+    float h = 72.0
+    if [none] [ h = h add 44.5 ]
+    int i = 0
+    while [i lt count] [
+        if [rows[i].title] [ h = h add 37.5 ]
+        h = h add 44.0
+        i = i add 1
+    ]
+    = h
+]
+pub fn paint [] int [
+    frame.place 560.0, 0.45
+    float all = high []
+    float top = [frame.begin_sheet all] add 60.0
+    float x = frame.x add 10.0
+    float w = frame.w sub 20.0
+    float low_edge = frame.y add frame.shown
+    # The chosen row is never out of sight.
+    if [follow and frame.tall gt frame.shown] [
+        float at = 60.0
+        int k = 0
+        while [k lt count and k le pick] [
+            if [rows[k].title] [ at = at add 37.5 ]
+            if [k lt pick] [ at = at add 44.0 ]
+            k = k add 1
+        ]
+        if [pick eq 0] [ frame.scroll = 0.0 ]
+        if [at sub 60.0 lt frame.scroll] [ frame.scroll = kit.high 0.0, [at sub 100.0] ]
+        if [at add 56.0 gt frame.scroll add frame.shown] [ frame.scroll = at add 56.0 sub frame.shown ]
+        top = frame.y sub frame.scroll add 60.0
+    ]
+    follow = false
+    kit.clip frame.x, [frame.y add 60.0], frame.w, [frame.shown sub 60.0]
+    if [none] [
+        kit.words_fit [x add 10.0], [top add 25.25], none, 15.0, 400, kit.mu, 255, [w sub 20.0]
+        top = top add 44.5
+    ]
+    int i = 0
+    while [i lt count] [
+        if [rows[i].title] [
+            kit.words_fit [x add 10.0], [top add 21.75], rows[i].title, 13.0, 500, kit.mu, 255, [w sub 20.0]
+            top = top add 37.5
+        ]
+        if [top add 44.0 gt frame.y and top lt low_edge] [
+            if [i eq pick] [ paint_round x, top, w, 44.0, 9.0, kit.s2, 255 ]
+            kit.icon rows[i].icon, [x add 19.0], [top add 22.0], 18.0, kit.mu, 255
+            float at = x add 39.0
+            float right = x add w sub 10.0
+            if [rows[i].side] [
+                float sw = text_measure rows[i].side, 13.0, 400
+                kit.words [right sub sw], [top add 22.0], rows[i].side, 13.0, 400, kit.mu, 255
+                right = right sub sw sub 11.0
+            ]
+            at = at add [rich at, [top add 22.0], rows[i].words, rows[i].bold, rows[i].bold_end, 14.0, 500, kit.tx, [right sub at]]
+            if [rows[i].small and at add 30.0 lt right] [ rich [at add 10.0], [top add 22.0], rows[i].small, rows[i].small_bold, rows[i].small_end, 13.0, 400, kit.mu, [right sub at sub 10.0] ]
+            kit.zone_in ids.row, i, x, top, w, 44.0, 9.0
+        ]
+        top = top add 44.0
+        i = i add 1
+    ]
+    kit.unclip []
+    # What is typed stays on top.
+    kit.icon art.search_icon, [frame.x add 30.0], [frame.y add 30.0], 20.0, kit.mu, 255
+    str hint = say.w_ask []
+    if [inside eq 1] [ hint = say.w_here [] ]
+    if [inside eq 2] [ hint = say.w_put_for [] ]
+    if [mode eq 1] [ hint = say.w_replace_with replacing ]
+    if [mode eq 2 or mode eq 5] [ hint = say.w_find_file [] ]
+    if [mode eq 3] [ hint = say.w_find_picture [] ]
+    if [mode eq 4 or mode eq 6] [ hint = say.w_find_folder [] ]
+    kit.zone_field ids.ask, 0, [frame.x add 44.0], frame.y, [frame.w sub 52.0], 60.0, 8.0, cursor_text
+    field.paint ask, [frame.x add 52.0], [frame.y add 30.0], [frame.w sub 72.0], 17.0, hint, kit.tx, [kit.focused ids.ask, 0]
+    = frame.end_sheet []
+]
+# The mouse chooses the row that it is on.
+pub fn point [] int [
+    if [kit.hot_what eq ids.row and kit.hot_arg ne pick] [
+        pick = kit.hot_arg
+        kit.dirty = true
+    ]
+    = 0
+]
